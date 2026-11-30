@@ -1,4 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:dio/dio.dart';
+import '../../core/api/api_response.dart';
+import 'inbox_media.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/auth_controller.dart';
 import 'inbox_models.dart';
@@ -46,10 +49,38 @@ class InboxRepository {
     return response.data!;
   }
 
-  Future<void> reply(int id, String body, {int channel = InboxChannel.whatsapp}) async {
+  Future<InboxAttachment> uploadAttachment(String name, List<int> bytes) async {
+    final error = InboxMediaRules.validateFile(name, bytes.length);
+    if (error != null) throw ArgumentError(error);
+    final response = await _api.dio.post<Object?>(
+      '/api/communication/uploads/attachment',
+      data: FormData.fromMap({'channel': InboxChannel.whatsapp,
+        'file': MultipartFile.fromBytes(bytes, filename: name)}),
+    );
+    final raw = response.data;
+    if (raw is! Map<String, dynamic>) throw const FormatException('Invalid upload response');
+    final result = ApiResponse<InboxAttachment>.fromJson(raw, InboxAttachment.fromJson);
+    if ((response.statusCode ?? 500) >= 400 || !result.success || result.data == null) {
+      throw StateError('Upload not confirmed');
+    }
+    return result.data!;
+  }
+
+  Future<void> reply(int id, String body, {int channel = InboxChannel.whatsapp,
+      InboxAttachment? attachment}) async {
+    if (attachment != null && channel != InboxChannel.whatsapp) {
+      throw UnsupportedError('Attachments are not supported on this channel');
+    }
+    if (channel == InboxChannel.whatsapp) {
+      final error = InboxMediaRules.validateBody(body, attachment?.mime);
+      if (error != null) throw ArgumentError(error);
+    }
+    if (body.trim().isEmpty && attachment == null) throw ArgumentError('Empty reply');
     final response = await _api.mutate<Object?>(
       '${inboxActionPath(channel)}/$id/reply', 'POST', (data) => data,
-      payload: {'body': body},
+      payload: {'body': body, if (channel == InboxChannel.whatsapp) ...{
+        'hasAttachment': attachment != null, if (attachment != null) ...attachment.toJson(),
+      }},
     );
     if (response.data == null) throw const FormatException('Reply response missing');
   }

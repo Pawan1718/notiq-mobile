@@ -83,13 +83,16 @@ class InboxPageResult {
 
 class InboxMessage {
   const InboxMessage(
-      {required this.id, required this.content, required this.direction, this.createdAt, this.status, this.messageType = ''});
+      {required this.id, required this.content, required this.direction, this.createdAt, this.status, this.messageType = '', this.hasAttachment = false,
+        this.attachmentName = '', this.attachmentUrl = '', this.attachmentMimeType = ''});
   final int id;
   final String content;
   final Object? direction;
   final DateTime? createdAt;
   final Object? status;
   final String messageType;
+  final bool hasAttachment;
+  final String attachmentName, attachmentUrl, attachmentMimeType;
   factory InboxMessage.fromJson(Object? data) {
     if (data is! Map<String, dynamic>) {
       throw const FormatException('Invalid message');
@@ -101,6 +104,10 @@ class InboxMessage {
       createdAt: DateTime.tryParse(data['createdAt']?.toString() ?? ''),
       status: data['status'],
       messageType: data['messageType']?.toString() ?? '',
+      hasAttachment: data['hasAttachment'] == true,
+      attachmentName: data['attachmentName']?.toString() ?? '',
+      attachmentUrl: data['attachmentUrl']?.toString() ?? '',
+      attachmentMimeType: data['attachmentMimeType']?.toString() ?? '',
     );
   }
 }

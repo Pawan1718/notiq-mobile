@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'inbox_media.dart';
+import 'inbox_media_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'inbox_repository.dart';
 import 'inbox_models.dart';
@@ -464,6 +467,8 @@ class ConversationPage extends ConsumerStatefulWidget {
 class _ConversationPageState extends ConsumerState<ConversationPage> {
   final controller = TextEditingController();
   bool sending = false;
+  bool uploading = false;
+  InboxAttachment? attachment;
   bool markingRead = false;
   bool loadingOlder = false;
   String? historyError;
@@ -591,19 +596,56 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     controller.selection = TextSelection.collapsed(offset: controller.text.length);
   }
 
+  Future<void> chooseAttachment() async {
+    if (uploading || sending || channel != InboxChannel.whatsapp || currentConversation?.canReply != true) return;
+    setState(() { uploading = true; error = null; });
+    try {
+      final selection = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: InboxMediaRules.limits.keys.toList(),
+        withReadStream: true, withData: false,
+      );
+      if (!mounted || selection == null || selection.files.isEmpty) return;
+      final file = selection.files.single;
+      final validation = InboxMediaRules.validateFile(file.name, file.size);
+      if (validation != null) { setState(() => error = validation); return; }
+      final stream = file.readStream;
+      if (stream == null) { setState(() => error = 'Cannot read selected file.'); return; }
+      final bytes = <int>[];
+      await for (final chunk in stream) {
+        if (!mounted) return;
+        if (bytes.length + chunk.length > file.size) throw const FormatException('File size changed');
+        bytes.addAll(chunk);
+      }
+      if (!mounted) return;
+      if (bytes.length != file.size) throw const FormatException('Incomplete file');
+      final uploaded = await ref.read(inboxRepositoryProvider).uploadAttachment(file.name, bytes);
+      if (mounted) setState(() => attachment = uploaded);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Attachment upload failed. Please retry.');
+    } finally {
+      if (mounted) setState(() => uploading = false);
+    }
+  }
+
   Future<void> sendReply() async {
     final body = controller.text.trim();
-    if (body.isEmpty || sending || currentConversation?.canReply != true) return;
+    if ((body.isEmpty && attachment == null) || sending || uploading || currentConversation?.canReply != true) return;
+    if (channel == InboxChannel.whatsapp) {
+      final validation = InboxMediaRules.validateBody(body, attachment?.mime);
+      if (validation != null) { setState(() => error = validation); return; }
+    }
     setState(() { sending = true; error = null; });
     try {
-      await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body, channel: channel);
+      await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body, channel: channel, attachment: attachment);
       if (!mounted) return;
       controller.clear();
+      setState(() => attachment = null);
       ref.invalidate(inboxHistoryProvider(widget.conversationId));
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
     } catch (_) {
-      if (mounted) setState(() => error = 'Reply failed. Please retry.');
+      if (mounted) setState(() => error = 'Reply not confirmed. Refresh the conversation before retrying to avoid duplicates.');
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -754,7 +796,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
-                                    Text(
+                                    if (message.content.isNotEmpty || !message.hasAttachment) Text(
                                       message.content.isEmpty
                                           ? '[Non-text message]' : message.content,
                                       style: TextStyle(
@@ -762,7 +804,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                                         height: 1.35,
                                       ),
                                     ),
-                                    if (message.messageType.isNotEmpty &&
+                                    if (message.hasAttachment) InboxMediaView(message: message, foreground: outbound ? colors.onPrimary : colors.onSurface),
+                                    if (!message.hasAttachment && message.messageType.isNotEmpty &&
                                         message.messageType.toLowerCase() != 'text') ...[
                                       const SizedBox(height: 4),
                                       Text('Type: ${message.messageType}',
@@ -792,6 +835,18 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   );
             },
           )),
+          if (uploading) const LinearProgressIndicator(),
+          if (attachment != null)
+            ListTile(
+              leading: const Icon(Icons.attach_file),
+              title: Text(attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${(attachment!.size / InboxMediaRules.mb).toStringAsFixed(2)} MB · Ready to send'),
+              trailing: IconButton(
+                tooltip: 'Remove attachment',
+                onPressed: sending || uploading ? null : () => setState(() => attachment = null),
+                icon: const Icon(Icons.close),
+              ),
+            ),
           Container(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             decoration: BoxDecoration(
@@ -799,6 +854,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               border: Border(top: BorderSide(color: theme.dividerColor)),
             ),
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              if (channel == InboxChannel.whatsapp) IconButton(
+                tooltip: 'Attach file',
+                onPressed: sending || uploading || currentConversation?.canReply != true ? null : chooseAttachment,
+                icon: const Icon(Icons.attach_file_rounded),
+              ),
               IconButton(
                 tooltip: 'Quick replies',
                 onPressed: sending || currentConversation?.canReply != true ? null : insertQuickReply,
@@ -819,7 +879,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               const SizedBox(width: 8),
               IconButton.filled(
                 tooltip: 'Send reply',
-                onPressed: sending || currentConversation?.canReply != true ? null : sendReply,
+                onPressed: sending || uploading || currentConversation?.canReply != true ? null : sendReply,
                 icon: sending
                     ? const SizedBox(width: 18, height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2,

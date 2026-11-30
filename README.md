@@ -60,3 +60,7 @@ Do not hardcode tokens or credentials in source control or logs. The browser Rea
 - Foreground authenticated shell listens to existing SignalR events and refreshes the unread badge; a generic in-app alert is shown for increased unread totals outside Inbox. No customer content is used in alerts.
 - Background/terminated push delivery is NOT implemented. No verified FCM/APNs registration or delivery contract was identified; do not embed sender credentials or invent a registration endpoint. Backend must remain unchanged under the current scope.
 - Before release: verify on device with authorized test tenants and each connected channel, including Website mark-read on deployed API, history pagination, stale/reconnect behavior, auth/logout and cross-tenant access. No live messaging or deployment performed by this change.
+
+## Phase 3 — Inbox media (initial implementation)
+
+WhatsApp replies support existing upload endpoint and verified JPG/JPEG/PNG (5 MiB), MP4/MP3/OGG (16 MiB), PDF/DOCX (24 MiB mobile cap to allow multipart overhead). Audio cannot include a caption. Incoming attachment metadata is rendered for all channels; image preview and external video/audio/document opening require explicit confirmation and HTTPS URLs, without bearer tokens. No unverified outbound media APIs are enabled on other channels. Microphone recording and inline playback are not yet implemented. Resolve the added url_launcher dependency and regenerate the lockfile with Flutter; analyzer/build/device tests remain pending.
