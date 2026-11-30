@@ -38,10 +38,10 @@ class InboxRealtimeService {
 
   Future<void> start() async {
     if (_disposed || _starting) return;
-    final token = await _session.readValidToken();
-    if (_disposed || token == null) return;
     _starting = true;
     try {
+      final token = await _session.readValidToken();
+      if (_disposed || token == null) return;
       final connection = _connection ??= _buildConnection();
       if (connection.state == HubConnectionState.Disconnected) {
         await connection.start();

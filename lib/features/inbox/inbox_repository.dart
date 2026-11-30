@@ -118,6 +118,13 @@ class InboxRepository {
     if (channel == InboxChannel.whatsapp) return _updateConversation(id, 'mode', {'mode': mode}, channel);
     if (current == null || current.id != id || current.channel != channel) throw StateError('Conversation context required');
     final base = inboxActionPath(channel);
+    if (channel != InboxChannel.website && mode == 2) {
+      final response = await _api.mutate<InboxConversation>(
+        '$base/$id/takeover', 'POST', (data) => _parseConversation(data, channel),
+      );
+      if (response.data == null) throw StateError('Human takeover not confirmed');
+      return response.data!;
+    }
     final response = await _api.mutate<bool>(
       channel == InboxChannel.website ? '$base/$id/${mode == 2 ? 'takeover' : 'resume-ai'}' : '$base/$id/ai/auto-reply',
       channel == InboxChannel.website ? 'POST' : 'PUT', (data) => data == true,
@@ -141,19 +148,17 @@ class InboxRepository {
     return response.data!;
   }
 
-  Future<List<InboxMessage>> messages(int id) async {
-    final response = await _api.get<List<InboxMessage>>(
-      '$unifiedInboxPath/$id/history?pageSize=50',
-      (data) {
-        if (data is! Map || data['items'] is! List) throw const FormatException('Invalid history');
-        final items = (data['items'] as List).map(InboxMessage.fromJson).toList();
-        items.sort((a,b) => a.id.compareTo(b.id));
-        return items;
-      },
+  Future<InboxHistoryPage> history(int id, {int? beforeMessageId}) async {
+    final response = await _api.get<InboxHistoryPage>(
+      '$unifiedInboxPath/$id/history?${Uri(queryParameters: {
+        'pageSize': '50', if (beforeMessageId != null) 'beforeMessageId': '$beforeMessageId',
+      }).query}', InboxHistoryPage.fromJson,
     );
     if (response.data == null) throw const FormatException('Messages missing');
     return response.data!;
   }
+
+  Future<List<InboxMessage>> messages(int id) async => (await history(id)).items;
 }
 
 final inboxPageProvider =
@@ -186,4 +191,8 @@ final inboxFilteredProvider = FutureProvider.autoDispose.family<InboxPageResult,
 
 final inboxUnreadCountsProvider = FutureProvider.autoDispose<Map<int, int>>(
   (ref) => ref.read(inboxRepositoryProvider).unreadCounts(),
+);
+
+final inboxHistoryProvider = FutureProvider.autoDispose.family<InboxHistoryPage, int>(
+  (ref, id) => ref.read(inboxRepositoryProvider).history(id),
 );

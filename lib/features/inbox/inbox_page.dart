@@ -196,6 +196,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
               if (value == 'refresh') {
                 setState(resetInbox);
                 ref.invalidate(inboxFilteredProvider(filter));
+                ref.invalidate(inboxUnreadCountsProvider);
               } else if (value == 'filters') {
                 _showAdvancedFilters();
               }
@@ -351,6 +352,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                     onRefresh: () async {
                       setState(resetInbox);
                       ref.invalidate(inboxFilteredProvider(filter));
+                      ref.invalidate(inboxUnreadCountsProvider);
                       await ref.read(inboxFilteredProvider(filter).future);
                     },
                     child: ListView.separated(
@@ -463,6 +465,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   final controller = TextEditingController();
   bool sending = false;
   bool markingRead = false;
+  bool loadingOlder = false;
+  String? historyError;
+  final List<InboxMessage> olderMessages = [];
+  InboxHistoryPage? olderPage;
   String? error;
   InboxConversation? currentConversation;
   int get channel => widget.initialConversation?.channel ?? 0;
@@ -480,7 +486,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       if (event == null || !mounted) return;
       if (event.conversationId == null ||
           event.conversationId == widget.conversationId) {
-        ref.invalidate(inboxMessagesProvider(widget.conversationId));
+        ref.invalidate(inboxHistoryProvider(widget.conversationId));
       }
     });
   }
@@ -490,6 +496,24 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     realtimeSubscription.close();
     controller.dispose();
     super.dispose();
+  }
+
+  Future<void> loadOlder(InboxHistoryPage latest) async {
+    final cursor = (olderPage ?? latest).nextBeforeMessageId;
+    if (loadingOlder || cursor == null) return;
+    setState(() { loadingOlder = true; historyError = null; });
+    try {
+      final next = await ref.read(inboxRepositoryProvider).history(widget.conversationId, beforeMessageId: cursor);
+      if (!mounted) return;
+      if (next.hasMore && (next.nextBeforeMessageId == null || next.nextBeforeMessageId! >= cursor)) {
+        throw const FormatException('Invalid history cursor');
+      }
+      setState(() { olderMessages.addAll(next.items); olderPage = next; });
+    } catch (_) {
+      if (mounted) setState(() => historyError = 'Could not load older messages. Retry.');
+    } finally {
+      if (mounted) setState(() => loadingOlder = false);
+    }
   }
 
   Future<void> openDetails() async {
@@ -575,7 +599,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body, channel: channel);
       if (!mounted) return;
       controller.clear();
-      ref.invalidate(inboxMessagesProvider(widget.conversationId));
+      ref.invalidate(inboxHistoryProvider(widget.conversationId));
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
     } catch (_) {
@@ -608,7 +632,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   @override
   Widget build(BuildContext context) {
-    final messages = ref.watch(inboxMessagesProvider(widget.conversationId));
+    final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
@@ -646,7 +670,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           IconButton(
             tooltip: 'Refresh messages',
             icon: const Icon(Icons.refresh),
-            onPressed: () => ref.invalidate(inboxMessagesProvider(widget.conversationId)),
+            onPressed: () => ref.invalidate(inboxHistoryProvider(widget.conversationId)),
           ),
         ],
       ),
@@ -684,16 +708,26 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           Expanded(child: messages.when(
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (_, __) => Center(child: FilledButton(
-              onPressed: () => ref.invalidate(inboxMessagesProvider(widget.conversationId)),
+              onPressed: () => ref.invalidate(inboxHistoryProvider(widget.conversationId)),
               child: const Text('Retry loading messages'),
             )),
-            data: (items) => items.isEmpty
-                ? const Center(child: Text('No messages yet'))
-                : ListView.builder(
+            data: (latest) {
+              final byId = {for (final item in olderMessages) item.id: item,
+                for (final item in latest.items) item.id: item};
+              final items = byId.values.toList()..sort((a,b) => a.id.compareTo(b.id));
+              final more = (olderPage ?? latest).hasMore;
+              if (items.isEmpty && !more) return const Center(child: Text('No messages yet'));
+              return ListView.builder(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 18),
-                    itemCount: items.length,
+                    itemCount: items.length + (more ? 1 : 0),
                     itemBuilder: (context, index) {
-                      final message = items[index];
+                      if (more && index == 0) {
+                        return TextButton(
+                          onPressed: loadingOlder ? null : () => loadOlder(latest),
+                          child: Text(loadingOlder ? 'Loading older messages…' : historyError ?? 'Load older messages'),
+                        );
+                      }
+                      final message = items[index - (more ? 1 : 0)];
                       final outbound = message.direction == 2 ||
                           message.direction?.toString().toLowerCase() == 'outbound';
                       return Align(
@@ -755,7 +789,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         ),
                       );
                     },
-                  ),
+                  );
+            },
           )),
           Container(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),

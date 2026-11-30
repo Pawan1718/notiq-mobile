@@ -52,3 +52,11 @@ For physical devices use a reachable HTTPS address. Production builds strictly r
 - Runtime validation on device and production signing
 
 Do not hardcode tokens or credentials in source control or logs. The browser React sessionStorage approach is **not** copied into mobile.
+
+## Mobile unified inbox and notification foundation
+
+- Unified Inbox list/history and unread counts use existing Notiq API; per-channel mutation paths match the web client.
+- Website collaboration controls without verified routes are hidden; social Human takeover uses existing takeover endpoint, AI resume uses existing owner-only endpoint.
+- Foreground authenticated shell listens to existing SignalR events and refreshes the unread badge; a generic in-app alert is shown for increased unread totals outside Inbox. No customer content is used in alerts.
+- Background/terminated push delivery is NOT implemented. No verified FCM/APNs registration or delivery contract was identified; do not embed sender credentials or invent a registration endpoint. Backend must remain unchanged under the current scope.
+- Before release: verify on device with authorized test tenants and each connected channel, including Website mark-read on deployed API, history pagination, stale/reconnect behavior, auth/logout and cross-tenant access. No live messaging or deployment performed by this change.

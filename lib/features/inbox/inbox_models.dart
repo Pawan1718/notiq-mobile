@@ -136,3 +136,17 @@ class InboxQuickReply {
     body: data['body']?.toString() ?? '',
   );
 }
+
+class InboxHistoryPage {
+  const InboxHistoryPage({required this.items, required this.hasMore, this.nextBeforeMessageId});
+  final List<InboxMessage> items;
+  final bool hasMore;
+  final int? nextBeforeMessageId;
+  factory InboxHistoryPage.fromJson(Object? data) {
+    if (data is! Map || data['items'] is! List) throw const FormatException('Invalid history');
+    final items = (data['items'] as List).map(InboxMessage.fromJson).toList();
+    items.sort((a, b) => a.id.compareTo(b.id));
+    return InboxHistoryPage(items: items, hasMore: data['hasMore'] == true,
+      nextBeforeMessageId: (data['nextBeforeMessageId'] as num?)?.toInt());
+  }
+}
