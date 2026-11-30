@@ -1,12 +1,36 @@
+class InboxChannel {
+  static const whatsapp = 4, website = 5, instagram = 6, messenger = 8;
+  static const supported = [whatsapp, website, instagram, messenger];
+  static int parse(Object? value) => switch (value.toString().toLowerCase()) {
+    '4' || 'whatsapp' => whatsapp,
+    '5' || 'website' || 'websitechat' => website,
+    '6' || 'instagramdm' || 'instagram' => instagram,
+    '8' || 'facebookmessenger' || 'messenger' => messenger,
+    _ => int.tryParse('$value') ?? 0,
+  };
+  static String label(int? value) => switch (value) {
+    null => 'All', whatsapp => 'WhatsApp', website => 'Website Chatbox',
+    instagram => 'Instagram', messenger => 'Messenger', _ => 'Unknown channel',
+  };
+}
+
+int _enumNumber(Object? value, Map<String, int> names, int fallback) =>
+    int.tryParse('$value') ?? names[value.toString().toLowerCase()] ?? fallback;
+
 class InboxConversation {
   const InboxConversation(
       {required this.id,
+      this.channel = InboxChannel.whatsapp,
       required this.contactName,
       required this.phoneNumber,
       required this.preview,
       required this.unreadCount, required this.status, required this.mode, required this.assignedUserId, required this.assignedUserName, required this.tags, required this.lastMessageAtUtc});
   final int id;
+  final int channel;
   final String contactName;
+  bool get canReply => InboxChannel.supported.contains(channel) && mode == 2;
+  bool get canCollaborate => channel != InboxChannel.website && InboxChannel.supported.contains(channel);
+  bool get canTag => channel == InboxChannel.whatsapp;
   final String phoneNumber;
   final String preview;
   final int unreadCount;
@@ -17,18 +41,21 @@ class InboxConversation {
   final List<InboxTag> tags;
   final DateTime? lastMessageAtUtc;
 
+  InboxConversation withMode(int value) => InboxConversation(id: id, channel: channel, contactName: contactName, phoneNumber: phoneNumber, preview: preview, unreadCount: unreadCount, status: status, mode: value, assignedUserId: assignedUserId, assignedUserName: assignedUserName, tags: tags, lastMessageAtUtc: lastMessageAtUtc);
+
   factory InboxConversation.fromJson(Object? data) {
     if (data is! Map<String, dynamic>) {
       throw const FormatException('Invalid conversation');
     }
     return InboxConversation(
       id: (data['id'] as num).toInt(),
+      channel: InboxChannel.parse(data['channel']),
       contactName: data['contactName']?.toString() ?? '',
       phoneNumber: data['phoneNumber']?.toString() ?? '',
       preview: data['lastMessagePreview']?.toString() ?? '',
       unreadCount: (data['unreadCount'] as num?)?.toInt() ?? 0,
-      status: (data['status'] as num?)?.toInt() ?? 1,
-      mode: (data['mode'] as num?)?.toInt() ?? 1,
+      status: _enumNumber(data['status'], {'open': 1, 'resolved': 2, 'pending': 3}, 1),
+      mode: _enumNumber(data['mode'], {'bot': 1, 'human': 2}, 1),
       assignedUserId: (data['assignedUserId'] as num?)?.toInt(),
       assignedUserName: data['assignedUserName']?.toString(),
       tags: ((data['tags'] as List<dynamic>?) ?? const []).map((v) => InboxTag.fromJson(v as Map<String, dynamic>)).toList(),

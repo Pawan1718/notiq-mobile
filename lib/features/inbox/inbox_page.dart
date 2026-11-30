@@ -26,6 +26,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   int? selectedTagId;
   int? statusFilter;
   int? modeFilter;
+  int? channelFilter;
+  InboxFilter get activeFilter => (page: 1, search: search, status: statusFilter, mode: modeFilter, channel: channelFilter, unreadOnly: unreadOnly, tagId: selectedTagId);
   final searchController = TextEditingController();
   late final ProviderSubscription<AsyncValue<InboxRealtimeEvent>> realtimeSubscription;
 
@@ -41,7 +43,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       if (next.valueOrNull != null && mounted) {
         // Refresh the first page without losing already loaded older conversations.
-        ref.invalidate(inboxFilteredProvider((page: 1, search: search, status: statusFilter, mode: modeFilter)));
+        ref.invalidate(inboxFilteredProvider(activeFilter));
+        ref.invalidate(inboxUnreadCountsProvider);
       }
     });
   }
@@ -66,7 +69,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
 
   Future<void> _loadMore() async {
     if (loadingMore || !mounted) return;
-    final filter = (page: 1, search: search, status: statusFilter, mode: modeFilter);
+    final filter = activeFilter;
     final current = ref.read(inboxFilteredProvider(filter)).valueOrNull;
     if (current == null || page >= current.totalPages) return;
     final generation = listGeneration;
@@ -78,7 +81,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     try {
       final next = await ref.read(inboxRepositoryProvider).conversations(
         page: nextPage, search: expectedSearch,
-        status: expectedStatus, mode: expectedMode,
+        status: expectedStatus, mode: expectedMode, channel: filter.channel,
+        unreadOnly: filter.unreadOnly, tagId: filter.tagId,
       );
       if (!mounted || generation != listGeneration || search != expectedSearch ||
           statusFilter != expectedStatus || modeFilter != expectedMode) {
@@ -176,8 +180,9 @@ class _InboxPageState extends ConsumerState<InboxPage> {
 
   @override
   Widget build(BuildContext context) {
-    final filter = (page: 1, search: search, status: statusFilter, mode: modeFilter);
+    final filter = activeFilter;
     final result = ref.watch(inboxFilteredProvider(filter));
+    final counts = ref.watch(inboxUnreadCountsProvider).valueOrNull;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
@@ -218,6 +223,18 @@ class _InboxPageState extends ConsumerState<InboxPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Row(children: [for (final channel in <int?>[null, ...InboxChannel.supported]) Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text('${InboxChannel.label(channel)}${counts == null ? '' : ' (${channel == null ? counts.values.fold<int>(0, (a,b) => a+b) : counts[channel] ?? 0})'}'),
+                  selected: channelFilter == channel,
+                  onSelected: (_) => setState(() { channelFilter = channel; resetInbox(); }),
+                ),
+              )]),
+            ),
             if (searchOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -262,7 +279,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                 FilterChip(
                   label: const Text('Unread'),
                   selected: unreadOnly,
-                  onSelected: (value) => setState(() => unreadOnly = value),
+                  onSelected: (value) => setState(() { unreadOnly = value; resetInbox(); }),
                 ),
                 const SizedBox(width: 8),
                 const Tooltip(
@@ -280,9 +297,9 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                         child: const Text('Retry labels'),
                       ),
                       data: (items) => PopupMenuButton<int?>(
-                        tooltip: 'Filter labels on this page',
+                        tooltip: 'Filter labels',
                         enabled: items.isNotEmpty,
-                        onSelected: (id) => setState(() => selectedTagId = id),
+                        onSelected: (id) => setState(() { selectedTagId = id; resetInbox(); }),
                         itemBuilder: (_) => [
                           const PopupMenuItem<int?>(value: null, child: Text('All labels')),
                           ...items.map((tag) => PopupMenuItem<int?>(
@@ -352,7 +369,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                                 const SizedBox(height: 12),
                                 const Text('No matching conversations'),
                                 const SizedBox(height: 4),
-                                Text('Unread and label filters apply to this page; search, status and mode apply across pages.',
+                                Text('Try changing your inbox filters.',
                                     textAlign: TextAlign.center,
                                     style: theme.textTheme.bodySmall),
                               ],
@@ -393,7 +410,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                           subtitle: Padding(
                             padding: const EdgeInsets.only(top: 5),
                             child: Text(
-                              item.preview.isEmpty ? 'No message preview' : item.preview,
+                              '${InboxChannel.label(item.channel)} · ${item.preview.isEmpty ? 'No message preview' : item.preview}',
                               maxLines: 2, overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall,
                             ),
@@ -448,12 +465,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   bool markingRead = false;
   String? error;
   InboxConversation? currentConversation;
+  int get channel => widget.initialConversation?.channel ?? 0;
   late final ProviderSubscription<AsyncValue<InboxRealtimeEvent>> realtimeSubscription;
 
   @override
   void initState() {
     super.initState();
     currentConversation = widget.initialConversation;
+    if ((currentConversation?.unreadCount ?? 0) > 0 && InboxChannel.supported.contains(channel)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) markRead(); });
+    }
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       final event = next.valueOrNull;
       if (event == null || !mounted) return;
@@ -485,6 +506,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           onUpdated: (updated) {
             if (mounted) setState(() => currentConversation = updated);
             ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
           },
         ),
       ),
@@ -547,14 +569,15 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   Future<void> sendReply() async {
     final body = controller.text.trim();
-    if (body.isEmpty || sending || currentConversation?.mode != 2) return;
+    if (body.isEmpty || sending || currentConversation?.canReply != true) return;
     setState(() { sending = true; error = null; });
     try {
-      await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body);
+      await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body, channel: channel);
       if (!mounted) return;
       controller.clear();
       ref.invalidate(inboxMessagesProvider(widget.conversationId));
       ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
     } catch (_) {
       if (mounted) setState(() => error = 'Reply failed. Please retry.');
     } finally {
@@ -566,8 +589,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     if (markingRead) return;
     setState(() { markingRead = true; error = null; });
     try {
-      await ref.read(inboxRepositoryProvider).markRead(widget.conversationId);
+      final updated = await ref.read(inboxRepositoryProvider).markRead(widget.conversationId, channel: channel);
+      if (!mounted) return;
+      setState(() => currentConversation = updated);
       ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Marked as read')),
@@ -602,7 +628,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             children: [
               Text(widget.title, overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleMedium),
-              Text('WhatsApp conversation', style: theme.textTheme.bodySmall),
+              Text('${InboxChannel.label(channel)} conversation', style: theme.textTheme.bodySmall),
             ],
           )),
         ]),
@@ -610,12 +636,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           IconButton(
             tooltip: 'Conversation details',
             icon: const Icon(Icons.tune_rounded),
-            onPressed: currentConversation == null ? null : openDetails,
+            onPressed: currentConversation == null || !InboxChannel.supported.contains(channel) ? null : openDetails,
           ),
           IconButton(
             tooltip: 'Mark as read',
             icon: const Icon(Icons.mark_email_read_outlined),
-            onPressed: markingRead ? null : markRead,
+            onPressed: markingRead || !InboxChannel.supported.contains(channel) ? null : markRead,
           ),
           IconButton(
             tooltip: 'Refresh messages',
@@ -740,17 +766,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               IconButton(
                 tooltip: 'Quick replies',
-                onPressed: sending || currentConversation?.mode != 2 ? null : insertQuickReply,
+                onPressed: sending || currentConversation?.canReply != true ? null : insertQuickReply,
                 icon: const Icon(Icons.bolt_outlined),
               ),
               Expanded(child: TextField(
                 controller: controller,
-                enabled: !sending && currentConversation?.mode == 2,
+                enabled: !sending && currentConversation?.canReply == true,
                 minLines: 1,
                 maxLines: 4,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
-                  hintText: currentConversation?.mode == 2
+                  hintText: currentConversation?.canReply == true
                       ? 'Write a reply...' : 'Switch to Human mode to reply',
                   isDense: true,
                 ),
@@ -758,7 +784,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               const SizedBox(width: 8),
               IconButton.filled(
                 tooltip: 'Send reply',
-                onPressed: sending || currentConversation?.mode != 2 ? null : sendReply,
+                onPressed: sending || currentConversation?.canReply != true ? null : sendReply,
                 icon: sending
                     ? const SizedBox(width: 18, height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2,
