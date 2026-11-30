@@ -50,9 +50,9 @@ class InboxMediaView extends StatelessWidget {
       style: TextButton.styleFrom(foregroundColor: foreground),
       onPressed: uri == null ? null : () => open(context, uri),
       icon: Icon(icon),
-      label: Flexible(child: Text(uri == null ? 'Attachment unavailable' :
+      label: Text(uri == null ? 'Attachment unavailable' :
         message.attachmentName.isEmpty ? 'Open attachment' : message.attachmentName,
-        maxLines: 2, overflow: TextOverflow.ellipsis)),
+        maxLines: 2, overflow: TextOverflow.ellipsis),
     );
   }
 }
