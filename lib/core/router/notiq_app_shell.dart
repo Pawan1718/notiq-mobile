@@ -56,8 +56,8 @@ class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindi
       label: 'Contacts',
     ),
     NavigationDestination(
-      icon: Icon(Icons.grid_view_outlined),
-      selectedIcon: Icon(Icons.grid_view_rounded),
+      icon: Icon(Icons.more_horiz_rounded),
+      selectedIcon: Icon(Icons.more_horiz_rounded),
       label: 'More',
     ),
   ];
@@ -107,7 +107,7 @@ class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindi
             elevation: 0,
             backgroundColor: colors.surface,
             surfaceTintColor: Colors.transparent,
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            labelBehavior: MediaQuery.sizeOf(context).width < 360 ? NavigationDestinationLabelBehavior.onlyShowSelected : NavigationDestinationLabelBehavior.alwaysShow,
             selectedIndex: navigationShell.currentIndex,
             destinations: [destinations[0], NavigationDestination(
               icon: inboxIcon(Icons.chat_bubble_outline_rounded),

@@ -76,3 +76,7 @@ Web contracts used: campaigns.api.ts / campaigns.types.ts and audience.api.ts / 
 ## Phase 5 — Profile, authentication and session parity
 
 Existing Web session fields name/email/role and tenant ID are retained in an encrypted single session record. Old three-key sessions require one fresh sign-in; no passwords are saved. Added read-only profile and forgot-password email request; the emailed HTTPS link continues on existing Web reset page. Session expiry checked while active and on resume; sign-out/unauthorized reset navigation and close the prior HTTP client, with token-matched 401 clearing and realtime token binding. No refresh token, invented profile mutation, or backend changes. Device storage, session transitions, and QA remain unverified.
+
+## Phase 6 — UI consistency (Flutter only)
+
+Matched default Notiq React globals.css light/dark application surfaces, primary and accent colours, geometry and brand mark. Dark primary controls use dark foreground for mobile contrast; system font remains the existing Flutter fallback, no font package added. Shared component styles cover dialogs, sheets, menus, buttons, progress, cards and list tiles. Standardized core load/error/empty states, campaign status chips, narrow navigation labels, chat bubble palette and composer layout; kept existing actions and routes. Dashboard metric grid adapts to width/text scaling. No new palette, business features, APIs or backend changes. Visual QA on Android, dark/light, large text and narrow screens remains required.

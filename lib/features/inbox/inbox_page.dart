@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/notiq_theme.dart';
+import '../../core/widgets/notiq_page_state.dart';
 import 'package:file_picker/file_picker.dart';
 import 'inbox_media.dart';
 import 'inbox_media_view.dart';
@@ -335,12 +337,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             const Divider(height: 1),
             Expanded(
               child: result.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, __) => Center(child: FilledButton.icon(
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Retry inbox'),
-                  onPressed: () => ref.invalidate(inboxFilteredProvider(filter)),
-                )),
+                loading: () => const NotiqPageState.loading(),
+                error: (_, __) => NotiqPageState.error(title: 'Inbox could not be loaded', onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
                 data: (data) {
                   final refreshedIds = data.items.map((item) => item.id).toSet();
                   final combined = [
@@ -557,7 +555,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         child: Consumer(builder: (context, ref, _) {
           final result = ref.watch(inboxQuickRepliesProvider);
           return result.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
+            loading: () => const NotiqPageState.loading(),
             error: (_, __) => Center(child: TextButton(
               onPressed: () => ref.invalidate(inboxQuickRepliesProvider),
               child: const Text('Retry loading quick replies'),
@@ -790,21 +788,15 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             icon: const Icon(Icons.tune_rounded),
             onPressed: currentConversation == null || !InboxChannel.supported.contains(channel) ? null : openDetails,
           ),
-          IconButton(
-            tooltip: 'Mark as read',
-            icon: const Icon(Icons.mark_email_read_outlined),
-            onPressed: markingRead || !InboxChannel.supported.contains(channel) ? null : markRead,
-          ),
-          IconButton(
-            tooltip: 'Media & documents',
-            icon: const Icon(Icons.perm_media_outlined),
-            onPressed: showMediaGallery,
-          ),
-          IconButton(
-            tooltip: 'Refresh messages',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => ref.invalidate(inboxHistoryProvider(widget.conversationId)),
-          ),
+          PopupMenuButton<String>(tooltip: 'Conversation actions', onSelected: (action) {
+            if (action == 'read') { markRead(); }
+            else if (action == 'media') { showMediaGallery(); }
+            else if (action == 'refresh') { ref.invalidate(inboxHistoryProvider(widget.conversationId)); }
+          }, itemBuilder: (_) => [
+            PopupMenuItem(value: 'read', enabled: !markingRead && InboxChannel.supported.contains(channel), child: const Text('Mark as read')),
+            const PopupMenuItem(value: 'media', child: Text('Media & documents')),
+            const PopupMenuItem(value: 'refresh', child: Text('Refresh messages')),
+          ]),
         ],
       ),
       body: SafeArea(
@@ -839,17 +831,14 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               )],
             ),
           Expanded(child: messages.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (_, __) => Center(child: FilledButton(
-              onPressed: () => ref.invalidate(inboxHistoryProvider(widget.conversationId)),
-              child: const Text('Retry loading messages'),
-            )),
+            loading: () => const NotiqPageState.loading(),
+            error: (_, __) => NotiqPageState.error(title: 'Messages could not be loaded', onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
             data: (latest) {
               final byId = {for (final item in olderMessages) item.id: item,
                 for (final item in latest.items) item.id: item};
               final items = byId.values.toList()..sort((a,b) => a.id.compareTo(b.id));
               final more = (olderPage ?? latest).hasMore;
-              if (items.isEmpty && !more) return const Center(child: Text('No messages yet'));
+              if (items.isEmpty && !more) return const NotiqPageState.empty(title: 'No messages yet', icon: Icons.chat_bubble_outline);
               return ListView.builder(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 18),
                     itemCount: items.length + (more ? 1 : 0),
@@ -867,13 +856,14 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         alignment: outbound ? Alignment.centerRight : Alignment.centerLeft,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
-                            maxWidth: MediaQuery.sizeOf(context).width * .82,
+                            maxWidth: (MediaQuery.sizeOf(context).width * (MediaQuery.sizeOf(context).width < 360 ? .92 : .82)).clamp(0.0, 560.0).toDouble(),
                           ),
                           child: Padding(
                             padding: const EdgeInsets.only(bottom: 9),
                             child: DecoratedBox(
                               decoration: BoxDecoration(
-                                color: outbound ? colors.primary : colors.surfaceContainerLow,
+                                color: outbound ? NotiqTheme.outgoingBubble(colors) : NotiqTheme.incomingBubble(colors),
+                                border: outbound ? null : Border.all(color: colors.outlineVariant),
                                 borderRadius: BorderRadius.only(
                                   topLeft: const Radius.circular(16),
                                   topRight: const Radius.circular(16),
@@ -885,23 +875,23 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 14, vertical: 11),
                                 child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     if (message.content.isNotEmpty || !message.hasAttachment) Text(
                                       message.content.isEmpty
                                           ? '[Non-text message]' : message.content,
                                       style: TextStyle(
-                                        color: outbound ? colors.onPrimary : colors.onSurface,
+                                        color: outbound ? NotiqTheme.outgoingText(colors) : colors.onSurface,
                                         height: 1.35,
                                       ),
                                     ),
-                                    if (message.hasAttachment) InboxMediaView(message: message, foreground: outbound ? colors.onPrimary : colors.onSurface),
+                                    if (message.hasAttachment) InboxMediaView(message: message, foreground: outbound ? NotiqTheme.outgoingText(colors) : colors.onSurface),
                                     if (!message.hasAttachment && message.messageType.isNotEmpty &&
                                         message.messageType.toLowerCase() != 'text') ...[
                                       const SizedBox(height: 4),
                                       Text('Type: ${message.messageType}',
                                         style: TextStyle(fontSize: 11,
-                                          color: outbound ? colors.onPrimary : colors.onSurfaceVariant)),
+                                          color: outbound ? NotiqTheme.outgoingText(colors) : colors.onSurfaceVariant)),
                                     ],
                                     if (message.createdAt != null) ...[
                                       const SizedBox(height: 5),
@@ -910,7 +900,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                                         style: TextStyle(
                                           fontSize: 10,
                                           color: outbound
-                                              ? colors.onPrimary.withValues(alpha: .78)
+                                              ? NotiqTheme.outgoingText(colors).withValues(alpha: .78)
                                               : colors.onSurfaceVariant,
                                         ),
                                       ),
@@ -944,7 +934,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               color: colors.surface,
               border: Border(top: BorderSide(color: theme.dividerColor)),
             ),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
               if (channel == InboxChannel.whatsapp) IconButton(
                 tooltip: 'Attach file',
                 onPressed: sending || uploading || currentConversation?.canReply != true ? null : openAttachmentMenu,
@@ -955,6 +946,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                 onPressed: sending || currentConversation?.canReply != true ? null : insertQuickReply,
                 icon: const Icon(Icons.bolt_outlined),
               ),
+              const Spacer(),
+              IconButton(tooltip: dictating ? 'Stop voice typing' : 'Start voice typing', onPressed: sending || startingDictation || currentConversation?.canReply != true ? null : toggleDictation, icon: Icon(dictating ? Icons.mic : Icons.mic_none, color: dictating ? colors.error : null)),
+              ]),
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(child: TextField(
                 controller: controller,
                 enabled: !sending && currentConversation?.canReply == true,
@@ -965,11 +960,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   hintText: currentConversation?.canReply == true
                       ? 'Write a reply...' : 'Switch to Human mode to reply',
                   isDense: true,
-                  suffixIcon: IconButton(
-                    tooltip: dictating ? 'Stop voice typing' : 'Start voice typing',
-                    onPressed: sending || startingDictation || currentConversation?.canReply != true ? null : toggleDictation,
-                    icon: Icon(dictating ? Icons.mic : Icons.mic_none, color: dictating ? colors.error : null),
-                  ),
+
                 ),
               )),
               const SizedBox(width: 8),
@@ -979,10 +970,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                 icon: sending
                     ? const SizedBox(width: 18, height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2,
-                            color: Colors.white))
+                            color: colors.onPrimary))
                     : const Icon(Icons.send_rounded),
               ),
-            ]),
+            ]),]),
           ),
         ]),
       ),

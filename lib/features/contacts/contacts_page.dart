@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/notiq_page_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'contact_models.dart';
 import 'contact_repository.dart';
@@ -229,10 +230,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
           const Divider(height: 1),
           Expanded(
             child: contacts.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, __) => Center(
-                child: FilledButton(onPressed: reload, child: const Text('Retry')),
-              ),
+              loading: () => const NotiqPageState.loading(),
+              error: (_, __) => NotiqPageState.error(title: 'Contacts could not be loaded', onRetry: reload),
               data: (data) => RefreshIndicator(
                 onRefresh: () async {
                   reload();
@@ -292,7 +291,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                     if (data.items.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(36),
-                        child: Center(child: Text('No contacts found')),
+                        child: NotiqPageState.empty(title: 'No contacts found', icon: Icons.people_outline, message: 'Try another search or filter.'),
                       ),
                     if (page < data.totalPages)
                       Padding(

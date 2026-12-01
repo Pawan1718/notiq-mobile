@@ -35,7 +35,7 @@ class NotiqButton extends StatelessWidget {
               strokeWidth: 2,
               color: variant == NotiqButtonVariant.secondary
                   ? scheme.primary
-                  : Colors.white,
+                  : variant == NotiqButtonVariant.danger ? scheme.onError : scheme.onPrimary,
             ),
           ),
           const SizedBox(width: 10),
@@ -43,7 +43,7 @@ class NotiqButton extends StatelessWidget {
           Icon(icon, size: 18),
           const SizedBox(width: 8),
         ],
-        Text(label),
+        Flexible(child: Text(label, textAlign: TextAlign.center)),
       ],
     );
     switch (variant) {
