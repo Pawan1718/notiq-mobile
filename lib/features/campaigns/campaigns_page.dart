@@ -16,6 +16,8 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
   String query = '';
   bool searchOpen = false;
   String statusView = 'All';
+  int? channelFilter;
+  ({int page, String search, int? status, int? channel}) get filters => (page: page, search: query, status: campaignStatusFilters[statusView], channel: channelFilter);
   int page = 1;
 
   @override
@@ -25,7 +27,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
   }
 
   void refresh() =>
-      ref.invalidate(campaignsProvider((page: page, search: query)));
+      ref.invalidate(filteredCampaignsProvider(filters));
 
   Future<void> createDraft() async {
     await Navigator.push<void>(
@@ -45,7 +47,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final result = ref.watch(campaignsProvider((page: page, search: query)));
+    final result = ref.watch(filteredCampaignsProvider(filters));
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
@@ -123,17 +125,22 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(children: [
-                  for (final label in const ['All', 'Drafts', 'Scheduled', 'Completed']) ...[
+                  for (final label in campaignStatusFilters.keys) ...[
                     ChoiceChip(
                       label: Text(label),
                       selected: statusView == label,
-                      onSelected: (_) => setState(() => statusView = label),
+                      onSelected: (_) => setState(() { statusView = label; page = 1; }),
                     ),
                     const SizedBox(width: 8),
                   ],
                 ]),
               ),
             ),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: DropdownButton<int>(
+              isExpanded: true, value: channelFilter ?? 0,
+              items: const [DropdownMenuItem(value: 0, child: Text('All channels')), DropdownMenuItem(value: 2, child: Text('Email')), DropdownMenuItem(value: 3, child: Text('SMS')), DropdownMenuItem(value: 4, child: Text('WhatsApp'))],
+              onChanged: (v) => setState(() { channelFilter = v == 0 ? null : v; page = 1; }),
+            )),
             Expanded(
               child: result.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
@@ -149,30 +156,16 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                   ]),
                 ),
                 data: (data) {
-                  final shown = data.items.where((item) {
-                    final status = item.status.toLowerCase();
-                    return switch (statusView) {
-                      'Drafts' => status.contains('draft'),
-                      'Scheduled' => status.contains('schedul'),
-                      'Completed' => status.contains('complete') || status.contains('sent') || status.contains('deliver'),
-                      _ => true,
-                    };
-                  }).toList();
+                  final shown = data.items;
                   return RefreshIndicator(
                   onRefresh: () async {
                     refresh();
-                    await ref.read(campaignsProvider((page: page, search: query)).future);
+                    await ref.read(filteredCampaignsProvider(filters).future);
                   },
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 2, 16, 22),
                     children: [
-                      if (statusView != 'All')
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Text('Filter applies to this page only',
-                            style: theme.textTheme.bodySmall),
-                        ),
                       if (shown.isEmpty)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 72),
@@ -180,10 +173,10 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                             Icon(Icons.campaign_outlined, size: 48,
                                 color: theme.colorScheme.onSurfaceVariant),
                             const SizedBox(height: 12),
-                            Text(query.isEmpty && statusView == 'All' ? 'No campaigns yet' : 'No matching campaigns',
+                            Text(query.isEmpty && statusView == 'All' && channelFilter == null ? 'No campaigns yet' : 'No matching campaigns',
                                 style: theme.textTheme.titleMedium),
                             const SizedBox(height: 6),
-                            Text(query.isEmpty && statusView == 'All'
+                            Text(query.isEmpty && statusView == 'All' && channelFilter == null
                                 ? 'Create a draft to get started.'
                                 : 'Try another filter or search.',
                                 style: theme.textTheme.bodySmall),
@@ -333,7 +326,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
       false;
   Future<void> runAction(String title, String suffix,
       {Map<String, dynamic>? body}) async {
-    if (busy || !await confirm(title)) return;
+    if (busy || !await confirm(title) || !mounted || busy) return;
     setState(() {
       busy = true;
       error = null;
@@ -461,7 +454,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
                   onPressed: busy
                       ? null
                       : () async {
-                          if (!await confirm('Delete draft')) return;
+                          if (!await confirm('Delete draft') || !mounted || busy) return;
                           setState(() => busy = true);
                           try {
                             await ref
@@ -516,18 +509,28 @@ class CampaignRecipientsPage extends ConsumerStatefulWidget {
 class _CampaignRecipientsPageState
     extends ConsumerState<CampaignRecipientsPage> {
   int page = 1;
+  String query = '';
+  int? status;
+  ({int id, int page, String search, int? status}) get filters => (id: widget.id, page: page, search: query, status: status);
   @override
   Widget build(BuildContext context) {
     final report =
-        ref.watch(campaignRecipientsProvider((id: widget.id, page: page)));
+        ref.watch(filteredRecipientsProvider(filters));
     return Scaffold(
         appBar: AppBar(title: const Text('Recipient report')),
-        body: report.when(
+        body: Column(children: [
+          Padding(padding: const EdgeInsets.all(12), child: TextField(textInputAction: TextInputAction.search,
+            decoration: const InputDecoration(labelText: 'Search recipients', prefixIcon: Icon(Icons.search)),
+            onSubmitted: (v) => setState(() { query = v.trim(); page = 1; }))),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: DropdownButton<int>(isExpanded: true, value: status ?? 0,
+            items: const [DropdownMenuItem(value: 0, child: Text('All statuses')), DropdownMenuItem(value: 1, child: Text('Draft')), DropdownMenuItem(value: 2, child: Text('Queued')), DropdownMenuItem(value: 3, child: Text('Scheduled')), DropdownMenuItem(value: 4, child: Text('Sent')), DropdownMenuItem(value: 5, child: Text('Delivered')), DropdownMenuItem(value: 6, child: Text('Failed')), DropdownMenuItem(value: 7, child: Text('Cancelled')), DropdownMenuItem(value: 8, child: Text('Read')), DropdownMenuItem(value: 9, child: Text('Processing'))],
+            onChanged: (v) => setState(() { status = v == 0 ? null : v; page = 1; }))),
+          Expanded(child: report.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Center(
               child: TextButton(
                   onPressed: () => ref.invalidate(
-                      campaignRecipientsProvider((id: widget.id, page: page))),
+                      filteredRecipientsProvider(filters)),
                   child: Text('Retry: $e'))),
           data: (data) => ListView(children: [
             Padding(
@@ -562,7 +565,7 @@ class _CampaignRecipientsPageState
               IconButton(
                   onPressed: page > 1 ? () => setState(() => page--) : null,
                   icon: const Icon(Icons.chevron_left)),
-              Text('Page $page of ${data.totalPages}'),
+              Text('Page $page of ${data.totalPages < 1 ? 1 : data.totalPages}'),
               IconButton(
                   onPressed: page < data.totalPages
                       ? () => setState(() => page++)
@@ -570,6 +573,6 @@ class _CampaignRecipientsPageState
                   icon: const Icon(Icons.chevron_right)),
             ]),
           ]),
-        ));
+        )),]));
   }
 }

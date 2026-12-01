@@ -13,6 +13,9 @@ class ContactsPage extends ConsumerStatefulWidget {
 class _ContactsPageState extends ConsumerState<ContactsPage> {
   final search = TextEditingController();
   String filter = '';
+  int? groupId, tagId;
+  bool includeInactive = false;
+  ContactFilters get filters => (page: 1, search: filter, groupId: groupId, tagId: tagId, includeInactive: includeInactive);
   bool searchOpen = false;
   int page = 1;
   final scrollController = ScrollController();
@@ -37,16 +40,18 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     page = 1;
     extraContacts.clear();
     loadMoreFailed = false;
+    loadingMore = false;
   }
 
   Future<void> _loadMore() async {
     if (!mounted || loadingMore) return;
     final first = ref.read(
-      contactListProvider((page: 1, search: filter)),
+      filteredContactsProvider(filters),
     ).valueOrNull;
     if (first == null || page >= first.totalPages) return;
     final nextPage = page + 1;
     final searchAtStart = filter;
+    final currentFilters = filters;
     final requestGeneration = generation;
     setState(() {
       loadingMore = true;
@@ -54,7 +59,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     });
     try {
       final next = await ref.read(contactRepositoryProvider).list(
-        page: nextPage, search: searchAtStart,
+        page: nextPage, search: searchAtStart, groupId: currentFilters.groupId, tagId: currentFilters.tagId, includeInactive: currentFilters.includeInactive,
       );
       if (!mounted || generation != requestGeneration ||
           filter != searchAtStart) {
@@ -76,7 +81,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
         setState(() => loadMoreFailed = true);
       }
     } finally {
-      if (mounted) setState(() => loadingMore = false);
+      if (mounted && generation == requestGeneration) setState(() => loadingMore = false);
     }
   }
 
@@ -89,7 +94,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
 
   void reload() {
     setState(resetList);
-    ref.invalidate(contactListProvider((page: 1, search: filter)));
+    ref.invalidate(filteredContactsProvider(filters));
   }
   Future<void> openCreate() async {
     await Navigator.push<void>(
@@ -113,7 +118,14 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final contacts = ref.watch(contactListProvider((page: 1, search: filter)));
+    final contacts = ref.watch(filteredContactsProvider(filters));
+    final groups = ref.watch(contactGroupsProvider).valueOrNull ?? [];
+    final tags = ref.watch(contactTagsProvider).valueOrNull ?? [];
+    Widget lookupFilter(String label, int? selected, List<Map<String,dynamic>> options, ValueChanged<int?> change) => PopupMenuButton<int>(
+      tooltip: label, onSelected: (id) => setState(() { change(id == 0 ? null : id); resetList(); }),
+      itemBuilder: (_) => [PopupMenuItem(value: 0, child: Text('All $label')), for (final item in options) PopupMenuItem(value: (item['id'] as num).toInt(), child: Text('${item['name']}'))],
+      child: Chip(label: Text(selected == null ? label : options.where((m) => m['id'] == selected).map((m) => '${m['name']}').firstOrNull ?? label)),
+    );
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
@@ -200,21 +212,14 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-            child: Row(children: [
-              const Chip(label: Text('All contacts')),
+            child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+              lookupFilter('Groups', groupId, groups, (v) => groupId = v),
               const SizedBox(width: 8),
-              ActionChip(
-                avatar: const Icon(Icons.groups_outlined, size: 16),
-                label: const Text('Groups'),
-                onPressed: () => openOrganizer('groups'),
-              ),
+              lookupFilter('Tags', tagId, tags, (v) => tagId = v),
               const SizedBox(width: 8),
-              ActionChip(
-                avatar: const Icon(Icons.label_outline_rounded, size: 16),
-                label: const Text('Labels'),
-                onPressed: () => openOrganizer('tags'),
-              ),
-            ]),
+              FilterChip(label: const Text('Include inactive'), selected: includeInactive,
+                onSelected: (v) => setState(() { includeInactive = v; resetList(); })),
+            ])),
           ),
           const Divider(height: 1),
           Expanded(
@@ -227,14 +232,14 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                 onRefresh: () async {
                   reload();
                   await ref.read(
-                    contactListProvider((page: 1, search: filter)).future,
+                    filteredContactsProvider(filters).future,
                   );
                 },
                 child: ListView(
                   controller: scrollController,
                   physics: const AlwaysScrollableScrollPhysics(),
                   children: [
-                    for (final contact in [...data.items, ...extraContacts])
+                    for (final contact in {for (final c in extraContacts) c.id: c, for (final c in data.items) c.id: c}.values)
                       Column(children: [
                         ListTile(
                           contentPadding: const EdgeInsets.symmetric(
@@ -325,7 +330,7 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
   final name = TextEditingController(),
       mobile = TextEditingController(),
       whatsapp = TextEditingController(),
-      email = TextEditingController();
+      email = TextEditingController(), firstName = TextEditingController(), middleName = TextEditingController(), lastName = TextEditingController(), suffix = TextEditingController(), notes = TextEditingController();
   bool sms = false,
       whatsApp = false,
       emailAllowed = false,
@@ -339,7 +344,7 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
     name.dispose();
     mobile.dispose();
     whatsapp.dispose();
-    email.dispose();
+    email.dispose(); firstName.dispose(); middleName.dispose(); lastName.dispose(); suffix.dispose(); notes.dispose();
     super.dispose();
   }
 
@@ -350,6 +355,7 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
     if (detail?.hasValue == true && !loaded) {
       final contact = detail!.value!;
       name.text = contact.name;
+      firstName.text = contact.firstName; middleName.text = contact.middleName; lastName.text = contact.lastName; suffix.text = contact.suffix; notes.text = contact.notes;
       mobile.text = contact.mobile;
       whatsapp.text = contact.whatsapp;
       email.text = contact.email;
@@ -417,6 +423,9 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
                             ),
                           ),
                           const SizedBox(height: 24),
+                          ExpansionTile(title: const Text('More details'), children: [
+                            for (final field in [(firstName,'First name'),(middleName,'Middle name'),(lastName,'Last name'),(suffix,'Suffix'),(notes,'Notes')]) Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: TextField(controller: field.$1, decoration: InputDecoration(labelText: field.$2))),
+                          ]),
                           Text('Organize', style: theme.textTheme.titleMedium),
                           const SizedBox(height: 10),
                           _MultiContactLookup(
@@ -492,10 +501,10 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
                             onPressed: saving
                             ? null
                             : () async {
-                                if (name.text.trim().isEmpty ||
-                                    mobile.text.trim().isEmpty) {
-                                  setState(() => error =
-                                      'Name and mobile number are required');
+                                final structuredName = [firstName.text,middleName.text,lastName.text,suffix.text].map((s) => s.trim()).where((s) => s.isNotEmpty).join(' ');
+                                final displayName = structuredName.isEmpty ? name.text.trim() : structuredName;
+                                if (displayName.isEmpty || (mobile.text.trim().isEmpty && whatsapp.text.trim().isEmpty && email.text.trim().isEmpty)) {
+                                  setState(() => error = 'Contact name and at least one mobile, WhatsApp or email address are required.');
                                   return;
                                 }
                                 setState(() {
@@ -506,7 +515,9 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
                                   await ref
                                       .read(contactRepositoryProvider)
                                       .save({
-                                    'name': name.text.trim(),
+                                    'name': displayName,
+                                    'firstName': firstName.text.trim(), 'middleName': middleName.text.trim(), 'lastName': lastName.text.trim(), 'suffix': suffix.text.trim(), 'notes': notes.text,
+                                    'tags': detail?.valueOrNull?.tags ?? '',
                                     'mobileNumber': mobile.text.trim(),
                                     'whatsAppNumber': whatsapp.text.trim(),
                                     'email': email.text.trim(),

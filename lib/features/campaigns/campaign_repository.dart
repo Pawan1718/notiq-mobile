@@ -83,10 +83,12 @@ class CampaignRepository {
     return result.data ?? const [];
   }
 
-  Future<CampaignPage> list({int page = 1, String search = ''}) async {
+  Future<CampaignPage> list({int page = 1, String search = '', int? status, int? channel}) async {
     final query = Uri(queryParameters: {
       'pageNumber': '$page',
       'pageSize': '20',
+      if (status != null) 'status': '$status',
+      if (channel != null) 'channel': '$channel',
       if (search.trim().isNotEmpty) 'search': search.trim(),
     }).query;
     final result = await _api.get<CampaignPage>(
@@ -106,9 +108,10 @@ class CampaignRepository {
     return result.data!;
   }
 
-  Future<RecipientReport> recipients(int id, {int page = 1}) async {
+  Future<RecipientReport> recipients(int id, {int page = 1, String search = '', int? status}) async {
+    final query = Uri(queryParameters: {'pageNumber': '$page', 'pageSize': '20', if (search.trim().isNotEmpty) 'search': search.trim(), if (status != null) 'status': '$status'}).query;
     final result = await _api.get<RecipientReport>(
-        '$campaignBase/campaigns/$id/recipients?pageNumber=$page&pageSize=20',
+        '$campaignBase/campaigns/$id/recipients?$query',
         RecipientReport.fromJson);
     if (result.data == null) throw const FormatException('Recipients missing');
     return result.data!;
@@ -184,4 +187,18 @@ final campaignProvidersProvider = FutureProvider.autoDispose<List<Map<String, dy
 );
 final campaignTemplatesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
   (ref) => ref.read(campaignRepositoryProvider).lookup('/api/communication/templates'),
+);
+
+const campaignStatusFilters = <String, int?>{'All': null, 'Queued': 2,
+  'Scheduled': 3, 'Processing': 4, 'Completed': 5, 'Failed': 7, 'Drafts': 1};
+
+final filteredCampaignsProvider = FutureProvider.autoDispose.family<CampaignPage,
+    ({int page, String search, int? status, int? channel})>(
+  (ref, f) => ref.read(campaignRepositoryProvider).list(page: f.page,
+    search: f.search, status: f.status, channel: f.channel),
+);
+final filteredRecipientsProvider = FutureProvider.autoDispose.family<RecipientReport,
+    ({int id, int page, String search, int? status})>(
+  (ref, f) => ref.read(campaignRepositoryProvider).recipients(f.id, page: f.page,
+    search: f.search, status: f.status),
 );

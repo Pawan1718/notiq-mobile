@@ -48,11 +48,12 @@ class ContactDetail {
       required this.emailAllowed,
       required this.active,
       required this.groupIds,
-      required this.tagIds});
+      required this.tagIds, this.firstName = '', this.middleName = '', this.lastName = '', this.suffix = '', this.notes = '', this.tags = ''});
   final int id;
   final String name, mobile, whatsapp, email;
   final bool smsAllowed, whatsappAllowed, emailAllowed, active;
   final List<int> groupIds, tagIds;
+  final String firstName, middleName, lastName, suffix, notes, tags;
   factory ContactDetail.fromJson(Object? raw) {
     final json = Map<String, dynamic>.from(raw as Map);
     List<int> ids(String key) =>
@@ -68,6 +69,6 @@ class ContactDetail {
         emailAllowed: json['isEmailAllowed'] == true,
         active: json['isActive'] == true,
         groupIds: ids('groupIds'),
-        tagIds: ids('tagIds'));
+        tagIds: ids('tagIds'), firstName: json['firstName']?.toString() ?? '', middleName: json['middleName']?.toString() ?? '', lastName: json['lastName']?.toString() ?? '', suffix: json['suffix']?.toString() ?? '', notes: json['notes']?.toString() ?? '', tags: json['tags']?.toString() ?? '');
   }
 }

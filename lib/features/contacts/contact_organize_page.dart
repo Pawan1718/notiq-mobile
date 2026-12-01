@@ -83,6 +83,9 @@ class _ContactImportPageState extends ConsumerState<ContactImportPage> {
   bool busy = false;
   bool sms = false;
   bool whatsApp = false;
+  bool optedIn = false;
+  bool imported = false;
+  final Set<int> groupIds = {};
   Map<String,dynamic>? preview;
   String? error;
 
@@ -91,19 +94,19 @@ class _ContactImportPageState extends ConsumerState<ContactImportPage> {
 
   Map<String,dynamic> get payload => {
     'rawText': raw.text,
-    'groupIds': <int>[],
+    'groupIds': groupIds.toList(),
     'enableSms': sms,
     'enableWhatsApp': whatsApp,
-    'consentMode': 'Unknown',
+    'consentMode': optedIn ? 'OptIn' : 'Unknown',
   };
 
   Future<void> run({required bool confirm}) async {
-    if (busy || raw.text.trim().isEmpty) return;
+    if (busy || raw.text.trim().isEmpty || (confirm && (preview == null || imported))) return;
     setState(() { busy = true; error = null; });
     try {
       final data = await ref.read(contactRepositoryProvider).importContacts(payload, confirm: confirm);
       if (!mounted) return;
-      setState(() => preview = data);
+      setState(() { preview = data; imported = confirm; });
       if (confirm) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Imported ${data['importedCount'] ?? 0} contacts')));
@@ -123,21 +126,27 @@ class _ContactImportPageState extends ConsumerState<ContactImportPage> {
       const SizedBox(height: 8),
       const Text('Enter one phone number per line. Preview before importing.'),
       const SizedBox(height: 12),
-      TextField(controller: raw, minLines: 5, maxLines: 12,
-        onChanged: (_) => setState(() => preview = null),
+      TextField(controller: raw, minLines: 5, maxLines: 12, enabled: !busy,
+        onChanged: (_) => setState(() { preview = null; imported = false; }),
         decoration: const InputDecoration(hintText: '+15551234567')),
       SwitchListTile(title: const Text('SMS consent'),
         subtitle: const Text('Keep off unless consent is verified'),
-        value: sms, onChanged: (v) => setState(() { sms = v; preview = null; })),
+        value: sms, onChanged: busy ? null : (v) => setState(() { sms = v; preview = null; imported = false; })),
       SwitchListTile(title: const Text('WhatsApp consent'),
         subtitle: const Text('Keep off unless consent is verified'),
-        value: whatsApp, onChanged: (v) => setState(() { whatsApp = v; preview = null; })),
+        value: whatsApp, onChanged: busy ? null : (v) => setState(() { whatsApp = v; preview = null; imported = false; })),
+      SwitchListTile(title: const Text('Confirmed opt-in'), subtitle: const Text('Only select if recipients have explicitly opted in.'), value: optedIn, onChanged: busy ? null : (v) => setState(() { optedIn = v; preview = null; imported = false; })),
+      const Text('Add imported contacts to groups'),
+      ref.watch(contactGroupsProvider).when(loading: () => const LinearProgressIndicator(), error: (_,__) => TextButton(onPressed: () => ref.invalidate(contactGroupsProvider), child: const Text('Retry groups')), data: (groups) => Wrap(spacing: 8, children: [for (final g in groups) FilterChip(label: Text('${g['name']}'), selected: groupIds.contains((g['id'] as num).toInt()), onSelected: busy ? null : (v) => setState(() { final id = (g['id'] as num).toInt(); if (v) { groupIds.add(id); } else { groupIds.remove(id); } preview = null; imported = false; }))])),
       if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       if (preview != null) Card(child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Import preview', style: Theme.of(context).textTheme.titleMedium),
           Text('Valid: ${preview!['validCount'] ?? 0}'),
+          Text('Invalid: ${preview!['invalidCount'] ?? 0}'),
+          Text('SMS ready: ${preview!['smsReadyCount'] ?? 0}'),
+          Text('WhatsApp ready: ${preview!['whatsAppReadyCount'] ?? 0}'),
           Text('Duplicates: ${preview!['duplicateInPasteCount'] ?? 0}'),
           Text('Already exists: ${preview!['alreadyExistsCount'] ?? 0}'),
           Text('Will import: ${preview!['willImportCount'] ?? 0}'),
@@ -148,7 +157,7 @@ class _ContactImportPageState extends ConsumerState<ContactImportPage> {
         child: Text(busy ? 'Please wait...' : 'Preview import')),
       if (preview != null)
         FilledButton(
-          onPressed: busy || (preview!['willImportCount'] as num? ?? 0) <= 0 ? null : () async {
+          onPressed: busy || imported || (preview!['willImportCount'] as num? ?? 0) <= 0 ? null : () async {
             final accepted = await showDialog<bool>(
               context: context,
               builder: (ctx) => AlertDialog(
@@ -162,7 +171,7 @@ class _ContactImportPageState extends ConsumerState<ContactImportPage> {
                 ],
               ),
             );
-            if (accepted == true) await run(confirm: true);
+            if (accepted == true && mounted && preview != null && !imported) await run(confirm: true);
           },
           child: const Text('Confirm import'),
         ),

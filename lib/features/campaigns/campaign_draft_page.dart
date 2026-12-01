@@ -42,6 +42,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     body.addListener(_refreshComposer);
     subject.addListener(_refreshComposer);
     if (widget.existing != null) {
+      if (widget.existing!.raw['hasAttachment'] == true) {
+        uploadedAttachment = {for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: widget.existing!.raw[key]};
+      }
       channel = number(widget.existing!.raw['channel']);
       audience = number(widget.existing!.raw['audienceType']);
       scheduledAt = DateTime.tryParse(widget.existing!.raw['scheduledAtUtc']?.toString() ?? '')?.toLocal();
@@ -68,7 +71,10 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
   int? optional(TextEditingController v) => int.tryParse(v.text.trim());
   Future<void> save() async {
-    if (saving) return;
+    if (saving || uploading) return;
+    if (scheduledAt != null && !scheduledAt!.isAfter(DateTime.now())) {
+      setState(() => error = 'Choose a future date and time.'); return;
+    }
     if (widget.existing != null &&
         (number(widget.existing!.raw['audienceType']) != 2 &&
             number(widget.existing!.raw['audienceType']) != 3)) {
@@ -96,11 +102,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         'subject': subject.text.trim(),
         'body': body.text.trim(),
         'recipients': <Object>[],
-        'hasAttachment': uploadedAttachment != null || widget.existing?.raw['hasAttachment'] == true,
-        'attachmentName': uploadedAttachment?['attachmentName'] ?? widget.existing?.raw['attachmentName'] ?? '',
-        'attachmentUrl': uploadedAttachment?['attachmentUrl'] ?? widget.existing?.raw['attachmentUrl'] ?? '',
-        'attachmentMimeType': uploadedAttachment?['attachmentMimeType'] ?? widget.existing?.raw['attachmentMimeType'] ?? '',
-        'attachmentSize': uploadedAttachment?['attachmentSize'] ?? widget.existing?.raw['attachmentSize'],
+        'hasAttachment': uploadedAttachment != null,
+        'attachmentName': uploadedAttachment?['attachmentName'] ?? '',
+        'attachmentUrl': uploadedAttachment?['attachmentUrl'] ?? '',
+        'attachmentMimeType': uploadedAttachment?['attachmentMimeType'] ?? '',
+        'attachmentSize': uploadedAttachment?['attachmentSize'],
         'whatsAppCommerce': widget.existing?.raw['whatsAppCommerce'],
         'scheduledAtUtc': scheduledAt?.toUtc().toIso8601String(),
       }, id: widget.id);
@@ -187,21 +193,22 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> _chooseAttachment() async {
-    if (channel == 3 || uploading) return;
+    if (channel == 3 || uploading || saving) return;
+    final targetChannel = channel;
+    setState(() { uploading = true; error = null; });
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         withData: true,
-        allowedExtensions: const [
-          'jpg', 'jpeg', 'png', 'webp', 'pdf', 'mp4',
-          'mp3', 'ogg', 'doc', 'docx',
-        ],
+        allowedExtensions: targetChannel == 4 ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx'] : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx'],
       );
       if (!mounted || picked == null || picked.files.isEmpty) return;
       final file = picked.files.single;
       final size = file.size;
-      if (size == 0 || size > 25 * 1024 * 1024) {
-        setState(() => error = 'File must be between 1 byte and 25 MB.');
+      final ext = file.name.split('.').last.toLowerCase();
+      final limit = targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24;
+      if (size == 0 || size > limit * 1024 * 1024) {
+        setState(() => error = 'File must be between 1 byte and $limit MB.');
         return;
       }
       setState(() { uploading = true; error = null; });
@@ -211,9 +218,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         return;
       }
       final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
-        channel: channel, name: file.name, bytes: bytes,
+        channel: targetChannel, name: file.name, bytes: bytes,
       );
-      if (mounted) setState(() => uploadedAttachment = uploaded);
+      if (mounted && channel == targetChannel) setState(() => uploadedAttachment = uploaded);
     } catch (_) {
       if (mounted) setState(() => error = 'Upload failed. Please retry.');
     } finally {
@@ -601,11 +608,13 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     DropdownMenuItem(value: 3, child: Text('SMS')),
                     DropdownMenuItem(value: 4, child: Text('WhatsApp')),
                   ],
-                  onChanged: widget.id != null || saving ? null : (value) =>
+                  onChanged: widget.id != null || saving || uploading ? null : (value) =>
                     setState(() {
                       channel = value ?? 4;
                       provider.clear();
                       template.clear();
+                      useTemplate = false;
+                      uploadedAttachment = null;
                     }),
                 ),
                 const SizedBox(height: 16),

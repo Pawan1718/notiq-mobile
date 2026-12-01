@@ -24,6 +24,14 @@ class ContactRepository {
     await api.mutate<Object?>('$contactsPath/$type', 'POST', (v) => v, payload: payload);
   }
 
+  Future<void> updateLookup(String type, int id, Map<String,dynamic> payload) async {
+    await api.mutate<Object?>('$contactsPath/$type/$id', 'PUT', (v) => v, payload: payload);
+  }
+  Future<void> deleteLookup(String type, int id) async {
+    final result = await api.mutate<bool>('$contactsPath/$type/$id', 'DELETE', (v) => v == true);
+    if (result.data != true) throw StateError('Deletion not confirmed');
+  }
+
   Future<Map<String,dynamic>> importContacts(Map<String,dynamic> payload,
       {required bool confirm}) async {
     final result = await api.mutate<Map<String,dynamic>>(
@@ -34,10 +42,12 @@ class ContactRepository {
     return result.data!;
   }
 
-  Future<ContactPage> list({int page = 1, String search = ''}) async {
+  Future<ContactPage> list({int page = 1, String search = '', int? groupId, int? tagId, bool includeInactive = false}) async {
     final query = Uri(queryParameters: {
       'pageNumber': '$page',
-      'pageSize': '20',
+      'pageSize': '20', 'includeInactive': '$includeInactive', 'sortDescending': 'false',
+      if (groupId != null) 'groupId': '$groupId',
+      if (tagId != null) 'tagId': '$tagId',
       if (search.trim().isNotEmpty) 'search': search.trim(),
     }).query;
     final result = await api.get<ContactPage>(
@@ -79,3 +89,9 @@ final contactGroupsProvider = FutureProvider.autoDispose<List<Map<String,dynamic
  (ref) => ref.read(contactRepositoryProvider).lookup('groups'));
 final contactTagsProvider = FutureProvider.autoDispose<List<Map<String,dynamic>>>(
  (ref) => ref.read(contactRepositoryProvider).lookup('tags'));
+
+typedef ContactFilters = ({int page, String search, int? groupId, int? tagId, bool includeInactive});
+final filteredContactsProvider = FutureProvider.autoDispose.family<ContactPage, ContactFilters>(
+  (ref, f) => ref.read(contactRepositoryProvider).list(page: f.page, search: f.search,
+    groupId: f.groupId, tagId: f.tagId, includeInactive: f.includeInactive),
+);
