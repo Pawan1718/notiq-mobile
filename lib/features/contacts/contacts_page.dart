@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'contact_models.dart';
 import 'contact_repository.dart';
 import 'contact_organize_page.dart';
+import 'contact_consent_page.dart';
 
 class ContactsPage extends ConsumerStatefulWidget {
   const ContactsPage({super.key});
@@ -144,6 +145,9 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                   MaterialPageRoute(builder: (_) => const ContactImportPage()),
                 );
                 if (mounted) reload();
+              } else if (value == 'consent') {
+                await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const ContactConsentPage()));
+                if (mounted) reload();
               } else if (value == 'refresh') {
                 reload();
               } else if (value == 'create') {
@@ -155,6 +159,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               PopupMenuItem(value: 'groups', child: Text('Create / manage groups')),
               PopupMenuItem(value: 'tags', child: Text('Create / manage labels')),
               PopupMenuItem(value: 'import', child: Text('Import contacts')),
+              PopupMenuItem(value: 'consent', child: Text('Consent management')),
               PopupMenuDivider(),
               PopupMenuItem(value: 'refresh', child: Text('Refresh')),
             ],
@@ -370,6 +375,18 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.id == null ? 'Add contact' : 'Edit contact'),
+        actions: [if (widget.id != null && detail?.valueOrNull != null) PopupMenuButton<String>(enabled: !saving, onSelected: (action) async {
+          if (saving) return;
+          setState(() => saving = true);
+          try {
+            final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: Text(action == 'delete' ? 'Delete contact?' : 'Change active status?'), actions: [TextButton(onPressed: () => Navigator.pop(ctx,false),child: const Text('Cancel')),FilledButton(onPressed: () => Navigator.pop(ctx,true),child: const Text('Confirm'))]));
+            if (accepted != true || !mounted) return;
+            final repo = ref.read(contactRepositoryProvider);
+            if (action == 'delete') { await repo.deleteContact(widget.id!); } else { await repo.setActive(widget.id!, !detail!.valueOrNull!.active); }
+            if (mounted) Navigator.pop(context);
+          } catch (e) { if (mounted) setState(() => error = '$e'); }
+          finally { if (mounted) setState(() => saving = false); }
+        }, itemBuilder: (_) => [PopupMenuItem(value:'active',child:Text(detail!.valueOrNull!.active ? 'Deactivate' : 'Activate')),const PopupMenuItem(value:'delete',child:Text('Delete contact'))])],
       ),
       body: detail?.isLoading == true
           ? const Center(child: CircularProgressIndicator())
