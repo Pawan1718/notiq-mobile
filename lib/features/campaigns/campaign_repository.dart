@@ -149,6 +149,18 @@ class CampaignRepository {
     return result.data!;
   }
 
+  Future<Map<String,dynamic>> request(String path, Map<String,dynamic> payload, {String method = 'POST'}) async {
+    final result = await _api.mutate<Map<String,dynamic>>(path, method, objectMap, payload: payload);
+    if (result.data == null) throw const FormatException('Campaign response missing');
+    return result.data!;
+  }
+  Future<Map<String,dynamic>> preflight(Map<String,dynamic> payload) => request('$campaignBase/preflight', payload);
+  Future<Map<String,dynamic>> schedulePreview(Map<String,dynamic> payload) => request('$campaignBase/schedule/preview', payload);
+  Future<Map<String,dynamic>> launch(Map<String,dynamic> payload) => request(campaignBase, payload);
+  Future<Map<String,dynamic>> duplicate(int id) async {
+    final data = await request('$campaignBase/campaigns/$id/duplicate', {'campaignName': null});
+    return objectMap(data['campaign']);
+  }
   Future<void> saveDraft(Map<String, dynamic> payload, {int? id}) async {
     await _api.mutate<Object?>(
         id == null

@@ -343,6 +343,19 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
     }
   }
 
+  Future<void> duplicate() async {
+    if (busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      final seed = await ref.read(campaignRepositoryProvider).duplicate(widget.id);
+      if (!mounted) return;
+      if (number(seed['audienceType']) == 4) throw StateError('Use Web to duplicate imported CSV campaigns.');
+      await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => CampaignDraftPage(seed: seed)));
+      if (mounted) ref.invalidate(filteredCampaignsProvider);
+    } catch (e) { if (mounted) setState(() => error = '$e'); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+
   Future<void> reschedule() async {
     final selected = await showDatePicker(
         context: context,
@@ -472,8 +485,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
               OutlinedButton(
                   onPressed: busy
                       ? null
-                      : () => runAction('Duplicate campaign', 'duplicate',
-                          body: {}),
+                      : duplicate,
                   child: const Text('Duplicate')),
             if (item.canRetry)
               OutlinedButton(
