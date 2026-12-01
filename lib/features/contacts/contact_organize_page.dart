@@ -127,6 +127,7 @@ class _ContactImportPageState extends ConsumerState<ContactImportPage> {
 
   Future<void> run({required bool confirm}) async {
     if (busy || raw.text.trim().isEmpty || (confirm && (preview == null || imported))) return;
+    if (raw.text.split(RegExp(r'[\r\n,]+')).where((s) => s.trim().isNotEmpty).length > 10000) { setState(() => error = 'Maximum 10,000 mobile numbers.'); return; }
     setState(() { busy = true; error = null; });
     try {
       final data = await ref.read(contactRepositoryProvider).importContacts(payload, confirm: confirm);

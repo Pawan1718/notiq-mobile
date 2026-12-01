@@ -54,8 +54,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       if (initial['hasAttachment'] == true) {
         uploadedAttachment = {for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: initial[key]};
       }
-      channel = number(initial['channel']);
-      audience = number(initial['audienceType']);
+      channel = campaignChannelNumber(initial['channel']);
+      audience = campaignAudienceNumber(initial['audienceType']);
       scheduledAt = DateTime.tryParse(initial['scheduledAtUtc']?.toString() ?? '')?.toLocal();
       provider.text = initial['providerSettingId']?.toString() ?? '';
       if (widget.seed != null) {
@@ -67,6 +67,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         } else { scheduledAt = null; }
       }
       if (![1,2,3].contains(audience)) audience = 3;
+      if (![2,3,4].contains(channel)) channel = 4;
     }
   }
 
@@ -98,9 +99,10 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Map<String,dynamic> request() {
     final selected = useTemplate ? ref.read(campaignTemplatesProvider).valueOrNull?.where((t) => number(t['id']) == optional(template)).firstOrNull : null;
     if (useTemplate && selected == null) throw StateError('Choose an available template.');
+    if (initial.isNotEmpty && ![2,3,4].contains(campaignChannelNumber(initial['channel']))) throw StateError('Unsupported existing campaign channel. Use Web to edit.');
     if (name.text.trim().isEmpty || (audience == 3 && optional(group) == null)) throw StateError('Complete campaign name and audience.');
-    if (widget.id != null && ![2,3].contains(number(initial['audienceType']))) throw StateError('This existing draft has recipients that must be preserved in the Web editor.');
-    if (widget.seed != null && number(initial['audienceType']) == 4) throw StateError('Imported CSV campaign must be duplicated in the Web editor.');
+    if (widget.id != null && ![2,3].contains(campaignAudienceNumber(initial['audienceType']))) throw StateError('This existing draft has recipients that must be preserved in the Web editor.');
+    if (widget.seed != null && campaignAudienceNumber(initial['audienceType']) == 4) throw StateError('Imported CSV campaign must be duplicated in the Web editor.');
     final lines = manual.text.split(RegExp(r'\r?\n')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
     if (audience == 1 && (lines.isEmpty || lines.length > 10000)) throw StateError('Enter 1–10,000 recipients.');
     final recipients = audience == 1 ? lines.map((line) {
@@ -114,8 +116,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       'providerSettingId': optional(provider), 'contactGroupId': audience == 3 ? optional(group) : null,
       'templateId': useTemplate ? optional(template) : null,
       'subject': selected?['subject'] ?? subject.text.trim(), 'body': selected?['body'] ?? body.text.trim(),
-      'recipients': recipients, 'hasAttachment': selected?['hasAttachment'] ?? (uploadedAttachment != null),
-      for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: selected?[key] ?? uploadedAttachment?[key] ?? (key == 'attachmentSize' ? null : ''),
+      'recipients': recipients, 'hasAttachment': selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
+      for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: (selected != null ? selected[key] : uploadedAttachment?[key]) ?? (key == 'attachmentSize' ? null : ''),
       'whatsAppCommerce': initial['whatsAppCommerce'], 'previewOnly': false,
       'scheduledAt': null, 'advancedSchedule': advanced};
   }
@@ -210,9 +212,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       data: (items) {
         final options = items.where((entry) =>
           label == 'Provider'
-            ? (number(entry['channel']) == channel && entry['isEnabled'] == true)
+            ? (campaignChannelNumber(entry['channel']) == channel && entry['isEnabled'] == true)
             : label == 'Template'
-              ? (number(entry['channel']) == channel && entry['isActive'] == true)
+              ? (campaignChannelNumber(entry['channel']) == channel && entry['isActive'] == true)
               : entry['isActive'] != false
         ).toList();
         final selected = int.tryParse(controller.text);
@@ -307,7 +309,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 child: Text('Could not load templates. Please retry.')),
               data: (items) {
                 final available = items.where((item) =>
-                    number(item['channel']) == channel &&
+                    campaignChannelNumber(item['channel']) == channel &&
                     item['isActive'] == true).toList();
                 if (available.isEmpty) {
                   return const Padding(

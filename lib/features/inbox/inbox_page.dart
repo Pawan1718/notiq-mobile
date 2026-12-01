@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/theme/notiq_theme.dart';
 import '../../core/widgets/notiq_page_state.dart';
@@ -25,6 +26,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   bool loadingMore = false;
   bool moreFailed = false;
   int listGeneration = 0;
+  Timer? _refreshTimer;
   String? paginationError;
   bool unreadOnly = false;
   String search = '';
@@ -48,15 +50,18 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     });
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       if (next.valueOrNull != null && mounted) {
-        // Refresh the first page without losing already loaded older conversations.
-        ref.invalidate(inboxFilteredProvider(activeFilter));
-        ref.invalidate(inboxUnreadCountsProvider);
+        // Collapse bursts of message/status events into one list refresh.
+        _refreshTimer ??= Timer(const Duration(milliseconds: 250), () {
+          _refreshTimer = null;
+          if (mounted) ref.invalidate(inboxFilteredProvider(activeFilter));
+        });
       }
     });
   }
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     realtimeSubscription.close();
     searchController.dispose();
     scrollController.dispose();
@@ -477,6 +482,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   String? historyError;
   final List<InboxMessage> olderMessages = [];
   InboxHistoryPage? olderPage;
+  Timer? _historyRefreshTimer;
   String? error;
   InboxConversation? currentConversation;
   int get channel => widget.initialConversation?.channel ?? 0;
@@ -494,13 +500,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       if (event == null || !mounted) return;
       if (event.conversationId == null ||
           event.conversationId == widget.conversationId) {
-        ref.invalidate(inboxHistoryProvider(widget.conversationId));
+        _historyRefreshTimer ??= Timer(const Duration(milliseconds: 250), () {
+          _historyRefreshTimer = null;
+          if (mounted) ref.invalidate(inboxHistoryProvider(widget.conversationId));
+        });
       }
     });
   }
 
   @override
   void dispose() {
+    _historyRefreshTimer?.cancel();
     dictationGeneration++;
     recognizer.cancel();
     realtimeSubscription.close();
@@ -538,7 +548,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         child: InboxDetailsSheet(
           conversation: conversation,
           onUpdated: (updated) {
-            if (mounted) setState(() => currentConversation = updated);
+            if (!mounted) return;
+            setState(() => currentConversation = updated);
             ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
           },

@@ -15,6 +15,7 @@ class ApiClient {
         )) {
     dio.interceptors
         .add(InterceptorsWrapper(onRequest: (options, handler) async {
+      if (_closed) { handler.reject(DioException(requestOptions:options,error:'Session client closed')); return; }
       final base = Uri.parse(ApiConfig.baseUrl);
       if (options.uri.origin != base.origin) {
         handler.reject(DioException(requestOptions:options,error:'Unexpected API origin'));
@@ -28,12 +29,17 @@ class ApiClient {
           handler.reject(DioException(requestOptions:options,error:'Session expired'));
           return;
         }
+        if (_closed || (_boundToken != null && _boundToken != token)) {
+          handler.reject(DioException(requestOptions:options,error:'Session changed')); return;
+        }
+        _boundToken = token;
         options.headers['Authorization'] = 'Bearer $token';
         options.extra['sessionToken'] = token;
       }
       handler.next(options);
     }, onResponse: (response, handler) async {
       final token = response.requestOptions.extra.remove('sessionToken');
+      if (_closed) { handler.reject(DioException(requestOptions:response.requestOptions,error:'Session client closed')); return; }
       if (response.statusCode == 401 && token is String) {
         if (await _session.clearIfToken(token)) onUnauthorized?.call();
       }
@@ -48,6 +54,9 @@ class ApiClient {
   final SecureSessionStore _session;
   final Dio dio;
   void Function()? onUnauthorized;
+  bool _closed = false;
+  String? _boundToken;
+  void close() { _closed = true; _boundToken = null; onUnauthorized = null; dio.close(force: true); }
 
   Future<ApiResponse<T>> mutate<T>(
       String path, String method, T Function(Object?) parse,

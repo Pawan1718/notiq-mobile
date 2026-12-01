@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'contact_repository.dart';
 
 final consentPageProvider = FutureProvider.autoDispose.family<Map<String,dynamic>, ({int page,String search,int? channel,bool? allowed})>((ref,f) =>
-  ref.read(contactRepositoryProvider).consents(page:f.page,search:f.search,channel:f.channel,allowed:f.allowed));
+  ref.watch(contactRepositoryProvider).consents(page:f.page,search:f.search,channel:f.channel,allowed:f.allowed));
 
 class ContactConsentPage extends ConsumerStatefulWidget {
   const ContactConsentPage({super.key});

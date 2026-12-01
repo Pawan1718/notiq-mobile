@@ -6,7 +6,7 @@ import 'contact_models.dart';
 const contactsPath = '/api/communication/contacts';
 
 final contactRepositoryProvider = Provider<ContactRepository>(
-  (ref) => ContactRepository(ref.read(apiClientProvider)),
+  (ref) => ContactRepository(ref.watch(apiClientProvider)),
 );
 
 class ContactRepository {
@@ -99,21 +99,21 @@ class ContactRepository {
 final contactListProvider =
     FutureProvider.autoDispose.family<ContactPage, ({int page, String search})>(
   (ref, filter) => ref
-      .read(contactRepositoryProvider)
+      .watch(contactRepositoryProvider)
       .list(page: filter.page, search: filter.search),
 );
 final contactDetailProvider =
     FutureProvider.autoDispose.family<ContactDetail, int>(
-  (ref, id) => ref.read(contactRepositoryProvider).detail(id),
+  (ref, id) => ref.watch(contactRepositoryProvider).detail(id),
 );
 
 final contactGroupsProvider = FutureProvider.autoDispose<List<Map<String,dynamic>>>(
- (ref) => ref.read(contactRepositoryProvider).lookup('groups'));
+ (ref) => ref.watch(contactRepositoryProvider).lookup('groups'));
 final contactTagsProvider = FutureProvider.autoDispose<List<Map<String,dynamic>>>(
- (ref) => ref.read(contactRepositoryProvider).lookup('tags'));
+ (ref) => ref.watch(contactRepositoryProvider).lookup('tags'));
 
 typedef ContactFilters = ({int page, String search, int? groupId, int? tagId, bool includeInactive});
 final filteredContactsProvider = FutureProvider.autoDispose.family<ContactPage, ContactFilters>(
-  (ref, f) => ref.read(contactRepositoryProvider).list(page: f.page, search: f.search,
+  (ref, f) => ref.watch(contactRepositoryProvider).list(page: f.page, search: f.search,
     groupId: f.groupId, tagId: f.tagId, includeInactive: f.includeInactive),
 );

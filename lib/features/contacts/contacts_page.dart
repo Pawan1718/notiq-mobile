@@ -243,7 +243,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                   controller: scrollController,
                   physics: const AlwaysScrollableScrollPhysics(),
                   children: [
-                    for (final contact in {for (final c in extraContacts) c.id: c, for (final c in data.items) c.id: c}.values)
+                    for (final contact in [...data.items, ...extraContacts.where((c) => !data.items.any((first) => first.id == c.id))])
                       Column(children: [
                         ListTile(
                           contentPadding: const EdgeInsets.symmetric(

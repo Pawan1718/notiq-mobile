@@ -23,7 +23,7 @@ String inboxActionPath(int channel) => switch (channel) {
 };
 
 final inboxRepositoryProvider = Provider<InboxRepository>(
-  (ref) => InboxRepository(ref.read(apiClientProvider)),
+  (ref) => InboxRepository(ref.watch(apiClientProvider)),
 );
 
 class InboxRepository {
@@ -194,36 +194,36 @@ class InboxRepository {
 
 final inboxPageProvider =
     FutureProvider.autoDispose.family<InboxPageResult, int>(
-  (ref, page) => ref.read(inboxRepositoryProvider).conversations(page: page),
+  (ref, page) => ref.watch(inboxRepositoryProvider).conversations(page: page),
 );
 
 final inboxMessagesProvider =
     FutureProvider.autoDispose.family<List<InboxMessage>, int>(
-  (ref, id) => ref.read(inboxRepositoryProvider).messages(id),
+  (ref, id) => ref.watch(inboxRepositoryProvider).messages(id),
 );
 
 final inboxAssigneesProvider = FutureProvider.autoDispose<List<InboxAssignee>>(
-  (ref) => ref.read(inboxRepositoryProvider).assignees(),
+  (ref) => ref.watch(inboxRepositoryProvider).assignees(),
 );
 final inboxTagsProvider = FutureProvider.autoDispose<List<InboxTag>>(
-  (ref) => ref.read(inboxRepositoryProvider).tags(),
+  (ref) => ref.watch(inboxRepositoryProvider).tags(),
 );
 final inboxQuickRepliesProvider = FutureProvider.autoDispose<List<InboxQuickReply>>(
-  (ref) => ref.read(inboxRepositoryProvider).quickReplies(),
+  (ref) => ref.watch(inboxRepositoryProvider).quickReplies(),
 );
 
 final inboxFilteredProvider = FutureProvider.autoDispose.family<InboxPageResult,
     InboxFilter>(
-  (ref, filter) => ref.read(inboxRepositoryProvider).conversations(
+  (ref, filter) => ref.watch(inboxRepositoryProvider).conversations(
     page: filter.page, search: filter.search,
     status: filter.status, mode: filter.mode, channel: filter.channel,
     unreadOnly: filter.unreadOnly, tagId: filter.tagId),
 );
 
 final inboxUnreadCountsProvider = FutureProvider.autoDispose<Map<int, int>>(
-  (ref) => ref.read(inboxRepositoryProvider).unreadCounts(),
+  (ref) => ref.watch(inboxRepositoryProvider).unreadCounts(),
 );
 
 final inboxHistoryProvider = FutureProvider.autoDispose.family<InboxHistoryPage, int>(
-  (ref, id) => ref.read(inboxRepositoryProvider).history(id),
+  (ref, id) => ref.watch(inboxRepositoryProvider).history(id),
 );

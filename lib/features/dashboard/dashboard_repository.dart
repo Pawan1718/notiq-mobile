@@ -4,7 +4,7 @@ import '../../core/api/api_client.dart';
 import 'dashboard_models.dart';
 
 final dashboardRepositoryProvider = Provider<DashboardRepository>(
-  (ref) => DashboardRepository(ref.read(apiClientProvider)),
+  (ref) => DashboardRepository(ref.watch(apiClientProvider)),
 );
 
 class DashboardRepository {
@@ -21,5 +21,5 @@ class DashboardRepository {
 }
 
 final dashboardMetricsProvider = FutureProvider.autoDispose<DashboardMetrics>(
-  (ref) => ref.read(dashboardRepositoryProvider).getMetrics(),
+  (ref) => ref.watch(dashboardRepositoryProvider).getMetrics(),
 );

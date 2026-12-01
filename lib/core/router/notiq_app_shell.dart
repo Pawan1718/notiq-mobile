@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ class NotiqAppShell extends ConsumerStatefulWidget {
 
 class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindingObserver {
   int? lastUnread;
+  Timer? _unreadRefresh;
 
   @override
   void initState() {
@@ -25,6 +27,7 @@ class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindi
 
   @override
   void dispose() {
+    _unreadRefresh?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -66,7 +69,12 @@ class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindi
   Widget build(BuildContext context) {
     final navigationShell = widget.navigationShell;
     ref.listen(inboxRealtimeProvider, (_, next) {
-      if (next.valueOrNull != null) ref.invalidate(inboxUnreadCountsProvider);
+      if (next.valueOrNull != null) {
+        _unreadRefresh ??= Timer(const Duration(milliseconds: 250), () {
+          _unreadRefresh = null;
+          if (mounted) ref.invalidate(inboxUnreadCountsProvider);
+        });
+      }
     });
     ref.listen(inboxUnreadCountsProvider, (_, next) {
       final counts = next.asData?.value;

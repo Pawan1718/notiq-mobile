@@ -322,7 +322,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
     try {
       final seed = await ref.read(campaignRepositoryProvider).duplicate(widget.id);
       if (!mounted) return;
-      if (number(seed['audienceType']) == 4) throw StateError('Use Web to duplicate imported CSV campaigns.');
+      if (campaignAudienceNumber(seed['audienceType']) == 4) throw StateError('Use Web to duplicate imported CSV campaigns.');
       await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => CampaignDraftPage(seed: seed)));
       if (mounted) ref.invalidate(filteredCampaignsProvider);
     } catch (e) { if (mounted) setState(() => error = '$e'); }
