@@ -4,6 +4,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/theme/notiq_brand.dart';
 import '../../core/widgets/notiq_text_field.dart';
 import '../../core/widgets/notiq_button.dart';
+import 'password_recovery_page.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
@@ -27,6 +28,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
+    final reason = ref.watch(sessionEndReasonProvider);
+    final sessionMessage = switch(reason) {
+      SessionEndReason.expired => 'Your session expired. Sign in again to continue.',
+      SessionEndReason.unauthorized => 'Your session is no longer authorized. Sign in again to continue.',
+      SessionEndReason.invalid => 'Your saved session was invalid. Sign in again to continue.',
+      _ => null,
+    };
     return Scaffold(
         body: SafeArea(
             child: Center(
@@ -48,6 +56,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 const Text('Sign in to your workspace',
                     textAlign: TextAlign.center),
                 const SizedBox(height: 32),
+                if (sessionMessage != null && !auth.hasError) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(sessionMessage)),
                 NotiqTextField(
                     controller: _email,
                     keyboardType: TextInputType.emailAddress,
@@ -93,6 +102,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 .login(_email.text, _password.text);
                           },
                     ),
+                TextButton(onPressed: auth.isLoading ? null : () => Navigator.push<void>(context, MaterialPageRoute(builder: (_) => PasswordRecoveryPage(initialEmail: _email.text))), child: const Text('Forgot password or need to set one?')),
               ],
             )),
       ),

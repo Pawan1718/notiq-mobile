@@ -4,13 +4,16 @@ class LoginSession {
       required this.expiresAtUtc,
       required this.tenantId,
       required this.name,
-      required this.email});
+      required this.email, this.userId, this.role});
 
   final String accessToken;
   final DateTime expiresAtUtc;
   final int tenantId;
   final String name;
   final String email;
+  final int? userId;
+  final Object? role;
+  Map<String,dynamic> toJson() => {'accessToken':accessToken,'expiresAtUtc':expiresAtUtc.toUtc().toIso8601String(),'tenantId':tenantId,'name':name,'email':email,'userId':userId,'role':role};
 
   factory LoginSession.fromJson(Object? data) {
     if (data is! Map<String, dynamic>) {
@@ -32,6 +35,7 @@ class LoginSession {
         expiresAtUtc: expires.toUtc(),
         tenantId: tenantId,
         name: data['name']?.toString() ?? '',
-        email: data['email']?.toString() ?? '');
+        email: data['email']?.toString() ?? '',
+        userId: (data['userId'] as num?)?.toInt(), role: data['role']);
   }
 }

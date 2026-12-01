@@ -11,6 +11,7 @@ import '../../features/campaigns/campaigns_page.dart';
 import '../../features/more/more_page.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
+  ref.watch(sessionEpochProvider);
   final notifier = ValueNotifier<int>(0);
   ref.listen(authProvider, (_, __) => notifier.value++);
   ref.onDispose(notifier.dispose);
@@ -22,7 +23,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       final auth = ref.read(authProvider);
       final loggedIn = auth.valueOrNull == true;
       final atLogin = state.matchedLocation == '/login';
-      if (auth.isLoading && auth.valueOrNull == null) return '/loading';
+      if (auth.isLoading && auth.valueOrNull == null) {
+        return atLogin || state.matchedLocation == '/loading' ? null : '/loading';
+      }
       if (!loggedIn && !atLogin) return '/login';
       if (loggedIn && (atLogin || state.matchedLocation == '/loading')) {
         return '/dashboard';
