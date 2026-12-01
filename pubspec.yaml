@@ -15,6 +15,9 @@ dependencies:
   intl: ^0.20.2
   file_picker: 10.3.8
   url_launcher: ^6.3.1
+  speech_to_text: 7.0.0
+  just_audio: 0.9.46
+  video_player: 2.9.5
 dev_dependencies:
   flutter_test:
     sdk: flutter

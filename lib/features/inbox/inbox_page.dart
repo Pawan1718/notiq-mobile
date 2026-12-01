@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'inbox_media.dart';
 import 'inbox_media_view.dart';
+import 'package:speech_to_text/speech_to_text.dart' as speech;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'inbox_repository.dart';
 import 'inbox_models.dart';
@@ -469,6 +470,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   bool sending = false;
   bool uploading = false;
   InboxAttachment? attachment;
+  final speech.SpeechToText recognizer = speech.SpeechToText();
+  bool dictating = false;
+  bool startingDictation = false;
+  int dictationGeneration = 0;
   bool markingRead = false;
   bool loadingOlder = false;
   String? historyError;
@@ -498,6 +503,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   @override
   void dispose() {
+    dictationGeneration++;
+    recognizer.cancel();
     realtimeSubscription.close();
     controller.dispose();
     super.dispose();
@@ -596,13 +603,92 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     controller.selection = TextSelection.collapsed(offset: controller.text.length);
   }
 
-  Future<void> chooseAttachment() async {
+  Future<void> toggleDictation() async {
+    if (startingDictation || sending || currentConversation?.canReply != true) return;
+    if (dictating) { await recognizer.stop(); if (mounted) setState(() => dictating = false); return; }
+    final generation = ++dictationGeneration;
+    setState(() { startingDictation = true; error = null; });
+    try {
+      final available = await recognizer.initialize(
+        onStatus: (status) {
+          if (mounted && (status == 'done' || status == 'notListening')) {
+            setState(() => dictating = false);
+          }
+        },
+        onError: (_) {
+          if (mounted) setState(() { dictating = false; error = 'Voice typing unavailable. Check microphone permission and retry.'; });
+        },
+        options: [speech.SpeechToText.androidNoBluetooth],
+      );
+      if (!mounted || generation != dictationGeneration) return;
+      if (!available) { setState(() => error = 'Voice typing is not available on this device.'); return; }
+      setState(() => dictating = true);
+      await recognizer.listen(
+        onResult: (result) {
+          if (!mounted || generation != dictationGeneration || !result.finalResult ||
+              sending || currentConversation?.canReply != true) return;
+          final transcript = result.recognizedWords.trim();
+          if (transcript.isEmpty) return;
+          final value = [controller.text.trimRight(), transcript].where((s) => s.isNotEmpty).join(' ');
+          controller.value = TextEditingValue(text: value,
+            selection: TextSelection.collapsed(offset: value.length));
+        },
+        listenOptions: speech.SpeechListenOptions(partialResults: false,
+          listenMode: speech.ListenMode.dictation, cancelOnError: true),
+      );
+      if (!mounted) { await recognizer.cancel(); return; }
+      setState(() => dictating = recognizer.isListening);
+    } catch (_) {
+      if (mounted) setState(() { dictating = false; error = 'Could not start voice typing.'; });
+    } finally {
+      if (mounted) setState(() => startingDictation = false);
+    }
+  }
+
+  Future<void> showMediaGallery() async {
+    final latest = ref.read(inboxHistoryProvider(widget.conversationId)).valueOrNull;
+    final byId = {for (final m in olderMessages) m.id: m,
+      for (final m in latest?.items ?? <InboxMessage>[]) m.id: m};
+    final items = byId.values.where((m) => m.hasAttachment &&
+      InboxMediaRules.safeUri(m.attachmentUrl) != null).toList()
+      ..sort((a,b) => b.id.compareTo(a.id));
+    await showModalBottomSheet<void>(context: context, isScrollControlled: true,
+      showDragHandle: true, builder: (context) => SafeArea(child: FractionallySizedBox(
+        heightFactor: .8, child: Column(children: [
+          const ListTile(title: Text('Media & documents'),
+            subtitle: Text('Attachments in loaded messages. Load older messages to see more.')),
+          Expanded(child: items.isEmpty ? const Center(child: Text('No attachments found.')) :
+            ListView.separated(itemCount: items.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) => ListTile(
+                title: InboxMediaView(key: ValueKey(items[index].id), message: items[index],
+                  foreground: Theme.of(context).colorScheme.onSurface),
+                subtitle: Text(items[index].attachmentName),
+              ))),
+        ]))));
+  }
+
+  Future<void> openAttachmentMenu() async {
+    final extensions = await showModalBottomSheet<List<String>>(context: context,
+      showDragHandle: true, builder: (context) => SafeArea(child: Column(
+        mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.description_outlined), title: const Text('Document'),
+            onTap: () => Navigator.pop(context, <String>['pdf', 'docx'])),
+          ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Photos and videos'),
+            onTap: () => Navigator.pop(context, <String>['jpg', 'jpeg', 'png', 'mp4'])),
+          ListTile(leading: const Icon(Icons.music_note_outlined), title: const Text('Audio file'),
+            onTap: () => Navigator.pop(context, <String>['mp3', 'ogg'])),
+        ])));
+    if (mounted && extensions != null) await chooseAttachment(extensions);
+  }
+
+  Future<void> chooseAttachment(List<String> extensions) async {
     if (uploading || sending || channel != InboxChannel.whatsapp || currentConversation?.canReply != true) return;
     setState(() { uploading = true; error = null; });
     try {
       final selection = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: InboxMediaRules.limits.keys.toList(),
+        allowedExtensions: extensions,
         withReadStream: true, withData: false,
       );
       if (!mounted || selection == null || selection.files.isEmpty) return;
@@ -630,7 +716,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   Future<void> sendReply() async {
     final body = controller.text.trim();
-    if ((body.isEmpty && attachment == null) || sending || uploading || currentConversation?.canReply != true) return;
+    if ((body.isEmpty && attachment == null) || sending || uploading || dictating || startingDictation || currentConversation?.canReply != true) return;
     if (channel == InboxChannel.whatsapp) {
       final validation = InboxMediaRules.validateBody(body, attachment?.mime);
       if (validation != null) { setState(() => error = validation); return; }
@@ -708,6 +794,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             tooltip: 'Mark as read',
             icon: const Icon(Icons.mark_email_read_outlined),
             onPressed: markingRead || !InboxChannel.supported.contains(channel) ? null : markRead,
+          ),
+          IconButton(
+            tooltip: 'Media & documents',
+            icon: const Icon(Icons.perm_media_outlined),
+            onPressed: showMediaGallery,
           ),
           IconButton(
             tooltip: 'Refresh messages',
@@ -856,7 +947,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               if (channel == InboxChannel.whatsapp) IconButton(
                 tooltip: 'Attach file',
-                onPressed: sending || uploading || currentConversation?.canReply != true ? null : chooseAttachment,
+                onPressed: sending || uploading || currentConversation?.canReply != true ? null : openAttachmentMenu,
                 icon: const Icon(Icons.attach_file_rounded),
               ),
               IconButton(
@@ -874,12 +965,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   hintText: currentConversation?.canReply == true
                       ? 'Write a reply...' : 'Switch to Human mode to reply',
                   isDense: true,
+                  suffixIcon: IconButton(
+                    tooltip: dictating ? 'Stop voice typing' : 'Start voice typing',
+                    onPressed: sending || startingDictation || currentConversation?.canReply != true ? null : toggleDictation,
+                    icon: Icon(dictating ? Icons.mic : Icons.mic_none, color: dictating ? colors.error : null),
+                  ),
                 ),
               )),
               const SizedBox(width: 8),
               IconButton.filled(
                 tooltip: 'Send reply',
-                onPressed: sending || uploading || currentConversation?.canReply != true ? null : sendReply,
+                onPressed: sending || uploading || dictating || startingDictation || currentConversation?.canReply != true ? null : sendReply,
                 icon: sending
                     ? const SizedBox(width: 18, height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2,

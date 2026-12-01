@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'inbox_media.dart';
 import 'inbox_models.dart';
+import 'inbox_inline_player.dart';
 
 /// Media is never fetched automatically from a customer-provided remote URL.
 /// Open only on an explicit user action; never attach the API bearer token.
@@ -43,6 +44,10 @@ class InboxMediaView extends StatelessWidget {
   Widget build(BuildContext context) {
     final uri = InboxMediaRules.safeUri(message.attachmentUrl);
     final mime = message.attachmentMimeType.toLowerCase();
+    if (uri != null && (mime.startsWith('audio/') || mime.startsWith('video/'))) {
+      return InboxInlinePlayer(key: ValueKey('${message.id}:${uri.toString()}'),
+        uri: uri, isVideo: mime.startsWith('video/'), foreground: foreground);
+    }
     final icon = mime.startsWith('image/') ? Icons.image_outlined :
       mime.startsWith('video/') ? Icons.play_circle_outline :
       mime.startsWith('audio/') ? Icons.headphones : Icons.description_outlined;
