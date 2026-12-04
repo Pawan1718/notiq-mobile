@@ -17,6 +17,7 @@ class InboxRealtimeEvent {
 
 final inboxRealtimeProvider =
     StreamProvider.autoDispose<InboxRealtimeEvent>((ref) {
+  ref.watch(sessionEpochProvider);
   final service = InboxRealtimeService(ref.read(sessionStoreProvider));
   ref.onDispose(service.dispose);
   unawaited(service.start());
@@ -38,11 +39,11 @@ class InboxRealtimeService {
 
   Future<void> start() async {
     if (_disposed || _starting) return;
-    final token = await _session.readValidToken();
-    if (_disposed || token == null) return;
     _starting = true;
     try {
-      final connection = _connection ??= _buildConnection();
+      final token = await _session.readValidToken();
+      if (_disposed || token == null) return;
+      final connection = _connection ??= _buildConnection(token);
       if (connection.state == HubConnectionState.Disconnected) {
         await connection.start();
       }
@@ -59,14 +60,16 @@ class InboxRealtimeService {
     }
   }
 
-  HubConnection _buildConnection() {
+  HubConnection _buildConnection(String originalToken) {
     final url =
         '${ApiConfig.baseUrl.replaceFirst(RegExp(r"/+$"), "")}/hubs/communication';
     final connection = HubConnectionBuilder()
         .withUrl(url,
             options: HttpConnectionOptions(
-              accessTokenFactory: () async =>
-                  await _session.readValidToken() ?? '',
+              accessTokenFactory: () async {
+                if (_disposed || await _session.readValidToken() != originalToken) return '';
+                return originalToken;
+              },
             ))
         .withAutomaticReconnect(retryDelays: [0, 2000, 10000, 30000]).build();
 

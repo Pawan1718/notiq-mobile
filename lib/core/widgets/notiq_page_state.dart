@@ -30,20 +30,21 @@ class NotiqPageState extends StatelessWidget {
   final IconData? icon;
   final VoidCallback? onRetry;
   final bool isLoading;
+  bool get isError => onRetry != null || icon == Icons.error_outline;
 
   @override
   Widget build(BuildContext context) {
     if (isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: Semantics(label: 'Loading', child: CircularProgressIndicator()));
     }
     final theme = Theme.of(context);
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 44, color: theme.colorScheme.secondary),
+            Icon(icon, size: 40, color: isError ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant),
             const SizedBox(height: 12),
             Text(title ?? '', style: theme.textTheme.titleLarge,
                 textAlign: TextAlign.center),

@@ -12,6 +12,8 @@ Map<String, dynamic> objectMap(Object? value) =>
 int number(Object? value) =>
     value is num ? value.toInt() : int.tryParse('$value') ?? 0;
 bool flag(Map<String, dynamic> json, String key) => json[key] == true;
+int campaignChannelNumber(Object? value) => switch ('$value'.toLowerCase()) {'email' => 2, 'sms' => 3, 'whatsapp' => 4, _ => number(value)};
+int campaignAudienceNumber(Object? value) => switch ('$value'.toLowerCase()) {'selectedrecipients' => 1, 'allcontacts' => 2, 'contactgroup' => 3, 'importedcsv' => 4, _ => number(value)};
 
 class CampaignItem {
   const CampaignItem(this.raw);
@@ -83,10 +85,12 @@ class CampaignRepository {
     return result.data ?? const [];
   }
 
-  Future<CampaignPage> list({int page = 1, String search = ''}) async {
+  Future<CampaignPage> list({int page = 1, String search = '', int? status, int? channel}) async {
     final query = Uri(queryParameters: {
       'pageNumber': '$page',
       'pageSize': '20',
+      if (status != null) 'status': '$status',
+      if (channel != null) 'channel': '$channel',
       if (search.trim().isNotEmpty) 'search': search.trim(),
     }).query;
     final result = await _api.get<CampaignPage>(
@@ -106,9 +110,10 @@ class CampaignRepository {
     return result.data!;
   }
 
-  Future<RecipientReport> recipients(int id, {int page = 1}) async {
+  Future<RecipientReport> recipients(int id, {int page = 1, String search = '', int? status}) async {
+    final query = Uri(queryParameters: {'pageNumber': '$page', 'pageSize': '20', if (search.trim().isNotEmpty) 'search': search.trim(), if (status != null) 'status': '$status'}).query;
     final result = await _api.get<RecipientReport>(
-        '$campaignBase/campaigns/$id/recipients?pageNumber=$page&pageSize=20',
+        '$campaignBase/campaigns/$id/recipients?$query',
         RecipientReport.fromJson);
     if (result.data == null) throw const FormatException('Recipients missing');
     return result.data!;
@@ -146,6 +151,18 @@ class CampaignRepository {
     return result.data!;
   }
 
+  Future<Map<String,dynamic>> request(String path, Map<String,dynamic> payload, {String method = 'POST'}) async {
+    final result = await _api.mutate<Map<String,dynamic>>(path, method, objectMap, payload: payload);
+    if (result.data == null) throw const FormatException('Campaign response missing');
+    return result.data!;
+  }
+  Future<Map<String,dynamic>> preflight(Map<String,dynamic> payload) => request('$campaignBase/preflight', payload);
+  Future<Map<String,dynamic>> schedulePreview(Map<String,dynamic> payload) => request('$campaignBase/schedule/preview', payload);
+  Future<Map<String,dynamic>> launch(Map<String,dynamic> payload) => request(campaignBase, payload);
+  Future<Map<String,dynamic>> duplicate(int id) async {
+    final data = await request('$campaignBase/campaigns/$id/duplicate', {'campaignName': null});
+    return objectMap(data['campaign']);
+  }
   Future<void> saveDraft(Map<String, dynamic> payload, {int? id}) async {
     await _api.mutate<Object?>(
         id == null
@@ -158,30 +175,44 @@ class CampaignRepository {
 }
 
 final campaignRepositoryProvider = Provider<CampaignRepository>(
-  (ref) => CampaignRepository(ref.read(apiClientProvider)),
+  (ref) => CampaignRepository(ref.watch(apiClientProvider)),
 );
 final campaignsProvider = FutureProvider.autoDispose
     .family<CampaignPage, ({int page, String search})>(
   (ref, filter) => ref
-      .read(campaignRepositoryProvider)
+      .watch(campaignRepositoryProvider)
       .list(page: filter.page, search: filter.search),
 );
 final campaignDetailProvider =
     FutureProvider.autoDispose.family<CampaignDetail, int>(
-  (ref, id) => ref.read(campaignRepositoryProvider).detail(id),
+  (ref, id) => ref.watch(campaignRepositoryProvider).detail(id),
 );
 final campaignRecipientsProvider =
     FutureProvider.autoDispose.family<RecipientReport, ({int id, int page})>(
   (ref, args) =>
-      ref.read(campaignRepositoryProvider).recipients(args.id, page: args.page),
+      ref.watch(campaignRepositoryProvider).recipients(args.id, page: args.page),
 );
 
 final campaignGroupsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
-  (ref) => ref.read(campaignRepositoryProvider).lookup('/api/communication/contacts/groups'),
+  (ref) => ref.watch(campaignRepositoryProvider).lookup('/api/communication/contacts/groups'),
 );
 final campaignProvidersProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
-  (ref) => ref.read(campaignRepositoryProvider).lookup('/api/communication/provider-settings'),
+  (ref) => ref.watch(campaignRepositoryProvider).lookup('/api/communication/provider-settings'),
 );
 final campaignTemplatesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
-  (ref) => ref.read(campaignRepositoryProvider).lookup('/api/communication/templates'),
+  (ref) => ref.watch(campaignRepositoryProvider).lookup('/api/communication/templates'),
+);
+
+const campaignStatusFilters = <String, int?>{'All': null, 'Queued': 2,
+  'Scheduled': 3, 'Processing': 4, 'Completed': 5, 'Failed': 7, 'Drafts': 1};
+
+final filteredCampaignsProvider = FutureProvider.autoDispose.family<CampaignPage,
+    ({int page, String search, int? status, int? channel})>(
+  (ref, f) => ref.watch(campaignRepositoryProvider).list(page: f.page,
+    search: f.search, status: f.status, channel: f.channel),
+);
+final filteredRecipientsProvider = FutureProvider.autoDispose.family<RecipientReport,
+    ({int id, int page, String search, int? status})>(
+  (ref, f) => ref.watch(campaignRepositoryProvider).recipients(f.id, page: f.page,
+    search: f.search, status: f.status),
 );

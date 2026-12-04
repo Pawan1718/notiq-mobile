@@ -1,22 +1,42 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:dio/dio.dart';
+import '../../core/api/api_response.dart';
+import 'inbox_media.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/auth_controller.dart';
 import 'inbox_models.dart';
 
 const inboxBasePath = '/api/communication/webhooks/whatsapp/conversations';
+const unifiedInboxPath = '/api/communication/webhooks/inbox/conversations';
+const websitePath = '/api/communication/website-chat/conversations';
+const instagramPath = '/api/integrations/instagram/dm/conversations';
+const messengerPath = '/api/integrations/facebook/messenger/conversations';
+
+typedef InboxFilter = ({int page, String search, int? status, int? mode, int? channel, bool unreadOnly, int? tagId});
+
+String inboxActionPath(int channel) => switch (channel) {
+  InboxChannel.whatsapp => inboxBasePath,
+  InboxChannel.website => websitePath,
+  InboxChannel.instagram => instagramPath,
+  InboxChannel.messenger => messengerPath,
+  _ => throw UnsupportedError('Unsupported inbox channel'),
+};
 
 final inboxRepositoryProvider = Provider<InboxRepository>(
-  (ref) => InboxRepository(ref.read(apiClientProvider)),
+  (ref) => InboxRepository(ref.watch(apiClientProvider)),
 );
 
 class InboxRepository {
   const InboxRepository(this._api);
   final ApiClient _api;
 
-  Future<InboxPageResult> conversations({int page = 1, String search = '', int? status, int? mode}) async {
+  Future<InboxPageResult> conversations({int page = 1, String search = '', int? status, int? mode, int? channel, bool unreadOnly = false, int? tagId}) async {
     final response = await _api.get<InboxPageResult>(
-      '$inboxBasePath?${Uri(queryParameters: {
-        'pageNumber': '$page', 'pageSize': '20',
+      '$unifiedInboxPath?${Uri(queryParameters: {
+        'pageNumber': '$page', 'pageSize': '20', 'view': 'all', 'sortBy': 'newest',
+        'unreadOnly': '$unreadOnly',
+        if (channel != null) 'channel': '$channel',
+        if (tagId != null) 'tagId': '$tagId',
         if (search.trim().isNotEmpty) 'search': search.trim(),
         if (status != null) 'status': '$status',
         if (mode != null) 'mode': '$mode',
@@ -29,31 +49,68 @@ class InboxRepository {
     return response.data!;
   }
 
-  Future<InboxMessage> reply(int id, String body) async {
-    final response = await _api.mutate<InboxMessage>(
-      '$inboxBasePath/$id/reply',
-      'POST',
-      InboxMessage.fromJson,
-      payload: {'body': body},
+  Future<InboxAttachment> uploadAttachment(String name, List<int> bytes) async {
+    final error = InboxMediaRules.validateFile(name, bytes.length);
+    if (error != null) throw ArgumentError(error);
+    final response = await _api.dio.post<Object?>(
+      '/api/communication/uploads/attachment',
+      data: FormData.fromMap({'channel': InboxChannel.whatsapp,
+        'file': MultipartFile.fromBytes(bytes, filename: name)}),
     );
-    if (response.data == null) {
-      throw const FormatException('Reply data missing');
+    final raw = response.data;
+    if (raw is! Map<String, dynamic>) throw const FormatException('Invalid upload response');
+    final result = ApiResponse<InboxAttachment>.fromJson(raw, InboxAttachment.fromJson);
+    if ((response.statusCode ?? 500) >= 400 || !result.success || result.data == null) {
+      throw StateError('Upload not confirmed');
     }
-    return response.data!;
+    return result.data!;
   }
 
-  Future<InboxConversation> markRead(int id) async {
+  Future<void> reply(int id, String body, {int channel = InboxChannel.whatsapp,
+      InboxAttachment? attachment}) async {
+    if (attachment != null && channel != InboxChannel.whatsapp) {
+      throw UnsupportedError('Attachments are not supported on this channel');
+    }
+    if (channel == InboxChannel.whatsapp) {
+      final error = InboxMediaRules.validateBody(body, attachment?.mime);
+      if (error != null) throw ArgumentError(error);
+    }
+    if (body.trim().isEmpty && attachment == null) throw ArgumentError('Empty reply');
+    final response = await _api.mutate<Object?>(
+      '${inboxActionPath(channel)}/$id/reply', 'POST', (data) => data,
+      payload: {'body': body, if (channel == InboxChannel.whatsapp) ...{
+        'hasAttachment': attachment != null, if (attachment != null) ...attachment.toJson(),
+      }},
+    );
+    if (response.data == null) throw const FormatException('Reply response missing');
+  }
+
+  Future<InboxConversation> markRead(int id, {int channel = InboxChannel.whatsapp}) async {
+    final base = channel == InboxChannel.website ? '$unifiedInboxPath/website' : inboxActionPath(channel);
     final response = await _api.mutate<InboxConversation>(
-      '$inboxBasePath/$id/read',
-      'PATCH',
-      InboxConversation.fromJson,
+      '$base/$id/read', 'PATCH', (data) => _parseConversation(data, channel),
     );
-    if (response.data == null) {
-      throw const FormatException('Read response missing');
-    }
+    if (response.data == null) throw const FormatException('Read response missing');
     return response.data!;
   }
 
+  InboxConversation _parseConversation(Object? data, int channel) {
+    if (data is! Map<String, dynamic>) throw const FormatException('Invalid conversation');
+    final parsed = InboxConversation.fromJson({...data, 'channel': data['channel'] ?? channel});
+    if (parsed.channel != channel) throw const FormatException('Channel mismatch');
+    return parsed;
+  }
+
+  Future<Map<int, int>> unreadCounts() async {
+    final response = await _api.get<Map<int, int>>('$unifiedInboxPath/unread-counts', (data) {
+      if (data is! Map) throw const FormatException('Invalid unread counts');
+      return {for (final entry in data.entries)
+        if (int.tryParse('${entry.key}') != null && entry.value is num)
+          int.parse('${entry.key}'): (entry.value as num).toInt()};
+    });
+    if (response.data == null) throw const FormatException('Unread counts missing');
+    return response.data!;
+  }
 
   Future<List<InboxAssignee>> assignees() async {
     final response = await _api.get<List<InboxAssignee>>(
@@ -82,65 +139,91 @@ class InboxRepository {
     return response.data ?? const [];
   }
 
-  Future<InboxConversation> updateAssignment(int id, int? assignedUserId) =>
-      _updateConversation(id, 'assignment', {'assignedUserId': assignedUserId});
+  Future<InboxConversation> updateAssignment(int id, int? assignedUserId, {int channel = InboxChannel.whatsapp}) =>
+      _updateConversation(id, 'assignment', {'assignedUserId': assignedUserId}, channel);
 
-  Future<InboxConversation> updateStatus(int id, int status) =>
-      _updateConversation(id, 'status', {'status': status});
+  Future<InboxConversation> updateStatus(int id, int status, {int channel = InboxChannel.whatsapp}) =>
+      _updateConversation(id, 'status', {'status': status}, channel);
 
-  Future<InboxConversation> updateMode(int id, int mode) =>
-      _updateConversation(id, 'mode', {'mode': mode});
+  Future<InboxConversation> updateMode(int id, int mode, {int channel = InboxChannel.whatsapp, InboxConversation? current}) async {
+    if (channel == InboxChannel.whatsapp) return _updateConversation(id, 'mode', {'mode': mode}, channel);
+    if (current == null || current.id != id || current.channel != channel) throw StateError('Conversation context required');
+    final base = inboxActionPath(channel);
+    if (channel != InboxChannel.website && mode == 2) {
+      final response = await _api.mutate<InboxConversation>(
+        '$base/$id/takeover', 'POST', (data) => _parseConversation(data, channel),
+      );
+      if (response.data == null) throw StateError('Human takeover not confirmed');
+      return response.data!;
+    }
+    final response = await _api.mutate<bool>(
+      channel == InboxChannel.website ? '$base/$id/${mode == 2 ? 'takeover' : 'resume-ai'}' : '$base/$id/ai/auto-reply',
+      channel == InboxChannel.website ? 'POST' : 'PUT', (data) => data == true,
+      payload: channel == InboxChannel.website ? null : {'enabled': mode == 1},
+    );
+    if (response.data != true) throw StateError('Mode change not confirmed');
+    return current.withMode(mode);
+  }
 
   Future<InboxConversation> updateTags(int id, List<int> tagIds) =>
-      _updateConversation(id, 'tags', {'tagIds': tagIds});
+      _updateConversation(id, 'tags', {'tagIds': tagIds}, InboxChannel.whatsapp);
 
   Future<InboxConversation> _updateConversation(
-      int id, String path, Map<String, dynamic> payload) async {
+      int id, String path, Map<String, dynamic> payload, int channel) async {
+    if (channel == InboxChannel.website) throw UnsupportedError('Website collaboration unavailable');
     final response = await _api.mutate<InboxConversation>(
-      '$inboxBasePath/$id/$path',
-      'PUT',
-      InboxConversation.fromJson,
-      payload: payload,
+      '${inboxActionPath(channel)}/$id/$path', 'PUT',
+      (data) => _parseConversation(data, channel), payload: payload,
     );
-    if (response.data == null) {
-      throw const FormatException('Conversation update response missing');
-    }
+    if (response.data == null) throw const FormatException('Conversation update response missing');
     return response.data!;
   }
 
-  Future<List<InboxMessage>> messages(int id) async {
-    final response = await _api.get<List<InboxMessage>>(
-      '$inboxBasePath/$id/messages',
-      (data) => (data as List<dynamic>).map(InboxMessage.fromJson).toList(),
+  Future<InboxHistoryPage> history(int id, {int? beforeMessageId}) async {
+    final response = await _api.get<InboxHistoryPage>(
+      '$unifiedInboxPath/$id/history?${Uri(queryParameters: {
+        'pageSize': '50', if (beforeMessageId != null) 'beforeMessageId': '$beforeMessageId',
+      }).query}', InboxHistoryPage.fromJson,
     );
     if (response.data == null) throw const FormatException('Messages missing');
     return response.data!;
   }
+
+  Future<List<InboxMessage>> messages(int id) async => (await history(id)).items;
 }
 
 final inboxPageProvider =
     FutureProvider.autoDispose.family<InboxPageResult, int>(
-  (ref, page) => ref.read(inboxRepositoryProvider).conversations(page: page),
+  (ref, page) => ref.watch(inboxRepositoryProvider).conversations(page: page),
 );
 
 final inboxMessagesProvider =
     FutureProvider.autoDispose.family<List<InboxMessage>, int>(
-  (ref, id) => ref.read(inboxRepositoryProvider).messages(id),
+  (ref, id) => ref.watch(inboxRepositoryProvider).messages(id),
 );
 
 final inboxAssigneesProvider = FutureProvider.autoDispose<List<InboxAssignee>>(
-  (ref) => ref.read(inboxRepositoryProvider).assignees(),
+  (ref) => ref.watch(inboxRepositoryProvider).assignees(),
 );
 final inboxTagsProvider = FutureProvider.autoDispose<List<InboxTag>>(
-  (ref) => ref.read(inboxRepositoryProvider).tags(),
+  (ref) => ref.watch(inboxRepositoryProvider).tags(),
 );
 final inboxQuickRepliesProvider = FutureProvider.autoDispose<List<InboxQuickReply>>(
-  (ref) => ref.read(inboxRepositoryProvider).quickReplies(),
+  (ref) => ref.watch(inboxRepositoryProvider).quickReplies(),
 );
 
 final inboxFilteredProvider = FutureProvider.autoDispose.family<InboxPageResult,
-    ({int page, String search, int? status, int? mode})>(
-  (ref, filter) => ref.read(inboxRepositoryProvider).conversations(
+    InboxFilter>(
+  (ref, filter) => ref.watch(inboxRepositoryProvider).conversations(
     page: filter.page, search: filter.search,
-    status: filter.status, mode: filter.mode),
+    status: filter.status, mode: filter.mode, channel: filter.channel,
+    unreadOnly: filter.unreadOnly, tagId: filter.tagId),
+);
+
+final inboxUnreadCountsProvider = FutureProvider.autoDispose<Map<int, int>>(
+  (ref) => ref.watch(inboxRepositoryProvider).unreadCounts(),
+);
+
+final inboxHistoryProvider = FutureProvider.autoDispose.family<InboxHistoryPage, int>(
+  (ref, id) => ref.watch(inboxRepositoryProvider).history(id),
 );

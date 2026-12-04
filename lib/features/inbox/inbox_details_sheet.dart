@@ -71,6 +71,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   color: Theme.of(context).colorScheme.error)),
             ),
             const SizedBox(height: 12),
+            if (conversation.canCollaborate) ...[
             Text('Status', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             SegmentedButton<int>(
@@ -81,9 +82,10 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
               ],
               selected: {conversation.status},
               onSelectionChanged: saving ? null : (values) => update(
-                () => repo.updateStatus(conversation.id, values.first)),
+                () => repo.updateStatus(conversation.id, values.first, channel: conversation.channel)),
             ),
             const SizedBox(height: 22),
+            ],
             Text('Conversation mode',
                 style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
@@ -94,9 +96,10 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
               ],
               selected: {conversation.mode},
               onSelectionChanged: saving ? null : (values) => update(
-                () => repo.updateMode(conversation.id, values.first)),
+                () => repo.updateMode(conversation.id, values.first, channel: conversation.channel, current: conversation)),
             ),
             const SizedBox(height: 22),
+            if (conversation.canCollaborate) ...[
             Text('Assigned agent',
                 style: Theme.of(context).textTheme.titleMedium),
             assignees.when(
@@ -118,10 +121,12 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   )),
                 ],
                 onChanged: saving ? null : (id) => update(
-                  () => repo.updateAssignment(conversation.id, id == -1 ? null : id)),
+                  () => repo.updateAssignment(conversation.id, id == -1 ? null : id, channel: conversation.channel)),
               ),
             ),
             const SizedBox(height: 22),
+            ],
+            if (conversation.canTag) ...[
             Text('Tags', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             tags.when(
@@ -150,6 +155,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                       }).toList(),
                     ),
             ),
+            ],
             if (saving) const Padding(
               padding: EdgeInsets.only(top: 16),
               child: LinearProgressIndicator(),

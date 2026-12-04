@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,27 +6,35 @@ import 'package:intl/intl.dart';
 import 'campaign_repository.dart';
 
 class CampaignDraftPage extends ConsumerStatefulWidget {
-  const CampaignDraftPage({super.key, this.id, this.existing});
+  const CampaignDraftPage({super.key, this.id, this.existing, this.seed});
   final int? id;
   final CampaignDetail? existing;
+  final Map<String,dynamic>? seed;
   @override
   ConsumerState<CampaignDraftPage> createState() => _CampaignDraftPageState();
 }
 
 class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
+  Map<String,dynamic> get initial => widget.seed ?? widget.existing?.raw ?? const {};
   late final name = TextEditingController(
-    text: widget.existing?.name ??
+    text: initial['campaignName']?.toString() ?? widget.existing?.name ??
         'Campaign - ${DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now())}',
   );
   late final subject = TextEditingController(
-      text: widget.existing?.raw['subject']?.toString() ?? '');
+      text: initial['subject']?.toString() ?? '');
   late final body = TextEditingController(
-      text: widget.existing?.raw['body']?.toString() ?? '');
+      text: initial['body']?.toString() ?? '');
   late final group = TextEditingController(
-      text: widget.existing?.raw['contactGroupId']?.toString() ?? '');
+      text: initial['contactGroupId']?.toString() ?? '');
   late final provider = TextEditingController();
   late final template = TextEditingController(
-      text: widget.existing?.raw['templateId']?.toString() ?? '');
+      text: initial['templateId']?.toString() ?? '');
+  final manual = TextEditingController();
+  final zone = TextEditingController(text: '');
+  final quietStart = TextEditingController(), quietEnd = TextEditingController(), lead = TextEditingController(text: '5');
+  bool shiftQuiet = true;
+  Map<String,dynamic>? checked, scheduleResult;
+  String? checkedSignature, scheduleSignature;
   bool useTemplate = false;
   bool uploading = false;
   Map<String, dynamic>? uploadedAttachment;
@@ -41,11 +50,24 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     useTemplate = template.text.trim().isNotEmpty;
     body.addListener(_refreshComposer);
     subject.addListener(_refreshComposer);
-    if (widget.existing != null) {
-      channel = number(widget.existing!.raw['channel']);
-      audience = number(widget.existing!.raw['audienceType']);
-      scheduledAt = DateTime.tryParse(widget.existing!.raw['scheduledAtUtc']?.toString() ?? '')?.toLocal();
-      provider.text = widget.existing!.raw['providerSettingId']?.toString() ?? '';
+    if (initial.isNotEmpty) {
+      if (initial['hasAttachment'] == true) {
+        uploadedAttachment = {for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: initial[key]};
+      }
+      channel = campaignChannelNumber(initial['channel']);
+      audience = campaignAudienceNumber(initial['audienceType']);
+      scheduledAt = DateTime.tryParse(initial['scheduledAtUtc']?.toString() ?? '')?.toLocal();
+      provider.text = initial['providerSettingId']?.toString() ?? '';
+      if (widget.seed != null) {
+        manual.text = (initial['recipients'] as List? ?? []).map((v) { final m = objectMap(v); final address = '${m['recipientAddress'] ?? ''}'; final n = '${m['recipientName'] ?? ''}'; return n.isEmpty ? address : '$n,$address'; }).join('\n');
+        final advanced = initial['advancedSchedule'];
+        if (advanced is Map) {
+          scheduledAt = DateTime.tryParse('${advanced['localScheduledAt'] ?? ''}');
+          zone.text = '${advanced['timeZoneId'] ?? ''}'; quietStart.text = '${advanced['quietHoursStartLocal'] ?? ''}'; quietEnd.text = '${advanced['quietHoursEndLocal'] ?? ''}'; lead.text = '${advanced['minimumLeadMinutes'] ?? 5}'; shiftQuiet = advanced['shiftOutOfQuietHours'] != false;
+        } else { scheduledAt = null; }
+      }
+      if (![1,2,3].contains(audience)) audience = 3;
+      if (![2,3,4].contains(channel)) channel = 4;
     }
   }
 
@@ -62,54 +84,102 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     body.dispose();
     group.dispose();
     provider.dispose();
-    template.dispose();
+    template.dispose(); manual.dispose(); zone.dispose(); quietStart.dispose(); quietEnd.dispose(); lead.dispose();
     super.dispose();
   }
 
   int? optional(TextEditingController v) => int.tryParse(v.text.trim());
-  Future<void> save() async {
-    if (saving) return;
-    if (widget.existing != null &&
-        (number(widget.existing!.raw['audienceType']) != 2 &&
-            number(widget.existing!.raw['audienceType']) != 3)) {
-      setState(() => error =
-          'This draft audience needs the full web editor to preserve recipients.');
-      return;
-    }
-    if (name.text.trim().isEmpty ||
-        (audience == 3 && optional(group) == null)) {
-      setState(() => error = 'Select a contact group to continue.');
-      return;
-    }
-    setState(() {
-      saving = true;
-      error = null;
-    });
+  Map<String,dynamic>? get advanced => scheduledAt == null ? null : {
+    'localScheduledAt': DateFormat("yyyy-MM-dd'T'HH:mm").format(scheduledAt!),
+    'timeZoneId': zone.text.trim(), 'quietHoursStartLocal': quietStart.text.trim().isEmpty ? null : quietStart.text.trim(),
+    'quietHoursEndLocal': quietEnd.text.trim().isEmpty ? null : quietEnd.text.trim(),
+    'shiftOutOfQuietHours': shiftQuiet, 'minimumLeadMinutes': int.tryParse(lead.text),
+  };
+
+  Map<String,dynamic> request() {
+    final selected = useTemplate ? ref.read(campaignTemplatesProvider).valueOrNull?.where((t) => number(t['id']) == optional(template)).firstOrNull : null;
+    if (useTemplate && selected == null) throw StateError('Choose an available template.');
+    if (initial.isNotEmpty && ![2,3,4].contains(campaignChannelNumber(initial['channel']))) throw StateError('Unsupported existing campaign channel. Use Web to edit.');
+    if (name.text.trim().isEmpty || (audience == 3 && optional(group) == null)) throw StateError('Complete campaign name and audience.');
+    if (widget.id != null && ![2,3].contains(campaignAudienceNumber(initial['audienceType']))) throw StateError('This existing draft has recipients that must be preserved in the Web editor.');
+    if (widget.seed != null && campaignAudienceNumber(initial['audienceType']) == 4) throw StateError('Imported CSV campaign must be duplicated in the Web editor.');
+    final lines = manual.text.split(RegExp(r'\r?\n')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    if (audience == 1 && (lines.isEmpty || lines.length > 10000)) throw StateError('Enter 1–10,000 recipients.');
+    final recipients = audience == 1 ? lines.map((line) {
+      final parts = line.split(',').map((s) => s.trim()).toList();
+      final address = parts.length > 1 && parts[1].isNotEmpty ? parts[1] : parts[0];
+      final n = parts.length > 1 && parts[1].isNotEmpty ? parts[0] : '';
+      return {'recipientName': n, 'recipientAddress': address, 'name': n, 'mobileNumber': '', 'whatsAppNumber': '', 'email': '', 'tags': '', 'tokens': <String,String>{}, 'isChannelAllowed': true};
+    }).toList() : <Map<String,dynamic>>[];
+    if (scheduledAt != null && (zone.text.trim().isEmpty || int.tryParse(lead.text) == null || int.parse(lead.text) < 0 || int.parse(lead.text) > 1440)) throw StateError('Enter a valid time zone and minimum lead (0–1440 minutes).');
+    return {'campaignName': name.text.trim(), 'channel': channel, 'audienceType': audience,
+      'providerSettingId': optional(provider), 'contactGroupId': audience == 3 ? optional(group) : null,
+      'templateId': useTemplate ? optional(template) : null,
+      'subject': selected?['subject'] ?? subject.text.trim(), 'body': selected?['body'] ?? body.text.trim(),
+      'recipients': recipients, 'hasAttachment': selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
+      for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: (selected != null ? selected[key] : uploadedAttachment?[key]) ?? (key == 'attachmentSize' ? null : ''),
+      'whatsAppCommerce': initial['whatsAppCommerce'], 'previewOnly': false,
+      'scheduledAt': null, 'advancedSchedule': advanced};
+  }
+  Future<Map<String,dynamic>> draftPayload(Map<String,dynamic> value) async {
+    final payload = Map<String,dynamic>.from(value);
+    final schedule = payload.remove('advancedSchedule');
+    payload.remove('previewOnly'); payload.remove('scheduledAt');
+    payload['scheduledAtUtc'] = schedule == null ? null :
+      (await ref.read(campaignRepositoryProvider).schedulePreview(objectMap(schedule)))['resolvedScheduledAtUtc'];
+    if (schedule != null && payload['scheduledAtUtc'] == null) throw StateError('Schedule not confirmed');
+    return payload;
+  }
+
+  Future<void> previewSchedule() async {
+    if (saving || uploading || advanced == null) return;
+    final value = advanced!;
+    setState(() { saving = true; error = null; scheduleResult = null; });
     try {
-      await ref.read(campaignRepositoryProvider).saveDraft({
-        'campaignName': name.text.trim(),
-        'channel': channel,
-        'audienceType': audience,
-        'providerSettingId': optional(provider),
-        'contactGroupId': audience == 3 ? optional(group) : null,
-        'templateId': useTemplate ? optional(template) : null,
-        'subject': subject.text.trim(),
-        'body': body.text.trim(),
-        'recipients': <Object>[],
-        'hasAttachment': uploadedAttachment != null || widget.existing?.raw['hasAttachment'] == true,
-        'attachmentName': uploadedAttachment?['attachmentName'] ?? widget.existing?.raw['attachmentName'] ?? '',
-        'attachmentUrl': uploadedAttachment?['attachmentUrl'] ?? widget.existing?.raw['attachmentUrl'] ?? '',
-        'attachmentMimeType': uploadedAttachment?['attachmentMimeType'] ?? widget.existing?.raw['attachmentMimeType'] ?? '',
-        'attachmentSize': uploadedAttachment?['attachmentSize'] ?? widget.existing?.raw['attachmentSize'],
-        'whatsAppCommerce': widget.existing?.raw['whatsAppCommerce'],
-        'scheduledAtUtc': scheduledAt?.toUtc().toIso8601String(),
-      }, id: widget.id);
+      final result = await ref.read(campaignRepositoryProvider).schedulePreview(value);
+      if (mounted) setState(() { scheduleResult = result; scheduleSignature = jsonEncode(value); });
+    } catch (e) { if (mounted) setState(() => error = '$e'); }
+    finally { if (mounted) setState(() => saving = false); }
+  }
+
+  Future<void> preflight() async {
+    if (saving || uploading) return;
+    setState(() { saving = true; error = null; checked = null; checkedSignature = null; });
+    try {
+      final value = request();
+      final result = await ref.read(campaignRepositoryProvider).preflight(value);
+      if (mounted) setState(() { checked = result; checkedSignature = jsonEncode(value); });
+    } catch (e) { if (mounted) setState(() => error = '$e'); }
+    finally { if (mounted) setState(() => saving = false); }
+  }
+
+  Future<void> save({bool launch = false}) async {
+    if (saving || uploading) return;
+    setState(() { saving = true; error = null; });
+    try {
+      final value = request();
+      if (launch) {
+        if (checked?['readyToSend'] != true || checkedSignature != jsonEncode(value)) throw StateError('Run preflight again before launching this version.');
+        final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          title: Text(scheduledAt == null ? 'Launch campaign?' : 'Schedule campaign?'),
+          content: Text('Ready recipients: ${checked?['readyRecipients'] ?? 0}. Confirm to submit this campaign.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx,false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx,true), child: const Text('Confirm'))]));
+        if (accepted != true || !mounted) return;
+        if (jsonEncode(request()) != checkedSignature) throw StateError('Campaign changed. Run preflight again.');
+      }
+      final repo = ref.read(campaignRepositoryProvider);
+      if (launch && widget.id == null) { await repo.launch(value); }
+      else {
+        final payload = await draftPayload(value);
+        if (!mounted) return;
+        await repo.saveDraft(payload, id: widget.id);
+        if (launch && widget.id != null) await repo.action(widget.id!, 'draft/publish');
+      }
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
-    } finally {
-      if (mounted) setState(() => saving = false);
-    }
+      if (mounted) setState(() { error = '$e'; if (launch) { checked = null; checkedSignature = null; } });
+    } finally { if (mounted) setState(() => saving = false); }
   }
 
   Future<void> chooseSchedule() async {
@@ -127,10 +197,6 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     );
     if (time == null || !mounted) return;
     final selected = DateTime(date.year, date.month, date.day, time.hour, time.minute);
-    if (!selected.isAfter(now)) {
-      setState(() => error = 'Choose a future schedule time.');
-      return;
-    }
     setState(() { scheduledAt = selected; error = null; });
   }
 
@@ -146,9 +212,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       data: (items) {
         final options = items.where((entry) =>
           label == 'Provider'
-            ? (number(entry['channel']) == channel && entry['isEnabled'] == true)
+            ? (campaignChannelNumber(entry['channel']) == channel && entry['isEnabled'] == true)
             : label == 'Template'
-              ? (number(entry['channel']) == channel && entry['isActive'] == true)
+              ? (campaignChannelNumber(entry['channel']) == channel && entry['isActive'] == true)
               : entry['isActive'] != false
         ).toList();
         final selected = int.tryParse(controller.text);
@@ -187,21 +253,22 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> _chooseAttachment() async {
-    if (channel == 3 || uploading) return;
+    if (channel == 3 || uploading || saving) return;
+    final targetChannel = channel;
+    setState(() { uploading = true; error = null; });
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         withData: true,
-        allowedExtensions: const [
-          'jpg', 'jpeg', 'png', 'webp', 'pdf', 'mp4',
-          'mp3', 'ogg', 'doc', 'docx',
-        ],
+        allowedExtensions: targetChannel == 4 ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx'] : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx'],
       );
       if (!mounted || picked == null || picked.files.isEmpty) return;
       final file = picked.files.single;
       final size = file.size;
-      if (size == 0 || size > 25 * 1024 * 1024) {
-        setState(() => error = 'File must be between 1 byte and 25 MB.');
+      final ext = file.name.split('.').last.toLowerCase();
+      final limit = targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24;
+      if (size == 0 || size > limit * 1024 * 1024) {
+        setState(() => error = 'File must be between 1 byte and $limit MB.');
         return;
       }
       setState(() { uploading = true; error = null; });
@@ -211,9 +278,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         return;
       }
       final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
-        channel: channel, name: file.name, bytes: bytes,
+        channel: targetChannel, name: file.name, bytes: bytes,
       );
-      if (mounted) setState(() => uploadedAttachment = uploaded);
+      if (mounted && channel == targetChannel) setState(() => uploadedAttachment = uploaded);
     } catch (_) {
       if (mounted) setState(() => error = 'Upload failed. Please retry.');
     } finally {
@@ -242,7 +309,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 child: Text('Could not load templates. Please retry.')),
               data: (items) {
                 final available = items.where((item) =>
-                    number(item['channel']) == channel &&
+                    campaignChannelNumber(item['channel']) == channel &&
                     item['isActive'] == true).toList();
                 if (available.isEmpty) {
                   return const Padding(
@@ -542,6 +609,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(campaignTemplatesProvider);
     final theme = Theme.of(context);
     final steps = ['Setup', 'Message', 'Review & schedule'];
     return Scaffold(
@@ -573,12 +641,14 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                   initialValue: audience,
                   decoration: const InputDecoration(labelText: 'Audience'),
                   items: const [
+                    DropdownMenuItem(value: 1, child: Text('Manual recipients')),
                     DropdownMenuItem(value: 2, child: Text('All contacts')),
                     DropdownMenuItem(value: 3, child: Text('Contact group')),
                   ],
                   onChanged: saving ? null : (value) =>
                     setState(() { audience = value ?? 3; error = null; }),
                 ),
+                if (audience == 1) TextField(controller: manual, minLines: 4, maxLines: 8, decoration: const InputDecoration(labelText: 'Manual recipients', helperText: 'One address or name,address per line')),
                 if (audience == 3) ...[
                   const SizedBox(height: 16),
                   lookupField(
@@ -601,11 +671,13 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     DropdownMenuItem(value: 3, child: Text('SMS')),
                     DropdownMenuItem(value: 4, child: Text('WhatsApp')),
                   ],
-                  onChanged: widget.id != null || saving ? null : (value) =>
+                  onChanged: widget.id != null || saving || uploading ? null : (value) =>
                     setState(() {
                       channel = value ?? 4;
                       provider.clear();
                       template.clear();
+                      useTemplate = false;
+                      uploadedAttachment = null;
                     }),
                 ),
                 const SizedBox(height: 16),
@@ -655,6 +727,15 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                   ]),
                 ),
                 const SizedBox(height: 22),
+                if (scheduledAt != null) ...[
+                  TextField(controller: zone, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Time zone', hintText: 'Asia/Kolkata')),
+                  TextField(controller: quietStart, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Quiet hours start (HH:mm)')),
+                  TextField(controller: quietEnd, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Quiet hours end (HH:mm)')),
+                  SwitchListTile(title: const Text('Shift outside quiet hours'), value: shiftQuiet, onChanged: saving ? null : (v) => setState(() => shiftQuiet = v)),
+                  TextField(controller: lead, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Minimum lead minutes')),
+                  OutlinedButton(onPressed: saving ? null : previewSchedule, child: const Text('Preview schedule')),
+                  if (scheduleResult != null && scheduleSignature == jsonEncode(advanced)) Text('Effective schedule: ${scheduleResult!['resolvedScheduledAtUtc']}'),
+                ],
                 Text('Campaign summary', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 10),
                 Card(
@@ -665,7 +746,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                       _summaryRow('Name', name.text),
                       const Divider(height: 1),
                       _summaryRow('Audience', audience == 2
-                          ? 'All contacts' : 'Contact group'),
+                          ? 'All contacts' : audience == 1 ? 'Manual recipients' : 'Contact group'),
                       const Divider(height: 1),
                       _summaryRow('Channel', switch (channel) {
                         2 => 'Email', 3 => 'SMS', _ => 'WhatsApp'
@@ -680,6 +761,13 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                OutlinedButton(onPressed: saving || uploading ? null : preflight, child: const Text('Run preflight')),
+                if (checked != null) ...[
+                  Text('Audience: ${checked!['totalRecipients']} · Ready: ${checked!['readyRecipients']} · Blocked: ${checked!['blockedRecipients']}'),
+                  for (final blocker in (checked!['blockers'] as List? ?? [])) Text('$blocker'),
+                  Text('Provider: ${checked!['providerMessage'] ?? ''}'), Text('Plan: ${checked!['planLimitMessage'] ?? ''}'),
+                  FilledButton(onPressed: saving || uploading || checked?['readyToSend'] != true ? null : () => save(launch: true), child: Text(scheduledAt == null ? 'Launch campaign' : 'Schedule campaign')),
+                ],
                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Icon(Icons.info_outline_rounded, size: 18,
                       color: theme.colorScheme.onSurfaceVariant),
@@ -723,7 +811,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                   }
                   if (step == 1 && (useTemplate
                       ? optional(template) == null
-                      : body.text.trim().isEmpty)) {
+                      : body.text.trim().isEmpty && uploadedAttachment == null)) {
                     setState(() => error = useTemplate
                         ? 'Choose a template to continue.'
                         : 'Write your message to continue.');
@@ -738,7 +826,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 icon: const Icon(Icons.arrow_forward_rounded),
               )
               else FilledButton(
-                onPressed: saving || uploading ? null : save,
+                onPressed: saving || uploading ? null : () => save(),
                 child: Text(saving ? 'Saving...' : 'Save draft'),
               ),
             ]),

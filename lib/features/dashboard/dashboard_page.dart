@@ -87,8 +87,8 @@ class _DashboardContent extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             GridView.count(
-              crossAxisCount: 2,
-              childAspectRatio: constraints.maxWidth < 350 ? 1.08 : 1.28,
+              crossAxisCount: constraints.maxWidth >= 720 ? 4 : 2,
+              mainAxisExtent: MediaQuery.textScalerOf(context).scale(116).clamp(116.0, 220.0).toDouble(),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
               shrinkWrap: true,

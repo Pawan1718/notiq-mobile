@@ -4,6 +4,7 @@ import '../../core/auth/auth_controller.dart';
 import 'readonly_catalog_pages.dart';
 import 'workspace_read_pages.dart';
 import 'preferences_help_page.dart';
+import 'profile_page.dart';
 
 /// Workspace settings directory. Unsupported mobile destinations are disabled.
 class MorePage extends ConsumerWidget {
@@ -13,6 +14,7 @@ class MorePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final profile = ref.watch(accountProfileProvider).valueOrNull;
     return Scaffold(
       appBar: AppBar(title: const Text('More')),
       body: SafeArea(
@@ -36,8 +38,8 @@ class MorePage extends ConsumerWidget {
                 Expanded(child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Workspace', style: theme.textTheme.titleMedium),
-                    Text('Settings and account tools',
+                    Text(profile?.name.isNotEmpty == true ? profile!.name : 'Notiq user', style: theme.textTheme.titleMedium),
+                    Text(profile?.email ?? '',
                       style: theme.textTheme.bodySmall),
                   ],
                 )),
@@ -76,7 +78,7 @@ class MorePage extends ConsumerWidget {
               title: 'Account',
               items: [
                 _MenuItem('My profile', Icons.person_outline_rounded,
-                  'Personal information'),
+                  'Personal information', page: const ProfilePage()),
                 _MenuItem('Preferences', Icons.tune_rounded,
                   'App preferences', page: PreferencesPage()),
                 _MenuItem('Help & support', Icons.help_outline_rounded,

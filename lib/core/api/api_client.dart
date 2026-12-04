@@ -11,19 +11,41 @@ class ApiClient {
           receiveTimeout: const Duration(seconds: 30),
           headers: {'Accept': 'application/json'},
           validateStatus: (code) => code != null && code < 500,
+          followRedirects: false,
         )) {
     dio.interceptors
         .add(InterceptorsWrapper(onRequest: (options, handler) async {
+      if (_closed) { handler.reject(DioException(requestOptions:options,error:'Session client closed')); return; }
+      final base = Uri.parse(ApiConfig.baseUrl);
+      if (options.uri.origin != base.origin) {
+        handler.reject(DioException(requestOptions:options,error:'Unexpected API origin'));
+        return;
+      }
+      options.headers.removeWhere((key, _) => key.toLowerCase() == 'authorization');
       if (options.extra['noAuth'] != true) {
         final token = await _session.readValidToken();
-        if (token != null) options.headers['Authorization'] = 'Bearer $token';
+        if (token == null) {
+          onUnauthorized?.call();
+          handler.reject(DioException(requestOptions:options,error:'Session expired'));
+          return;
+        }
+        if (_closed || (_boundToken != null && _boundToken != token)) {
+          handler.reject(DioException(requestOptions:options,error:'Session changed')); return;
+        }
+        _boundToken = token;
+        options.headers['Authorization'] = 'Bearer $token';
+        options.extra['sessionToken'] = token;
       }
       handler.next(options);
     }, onResponse: (response, handler) async {
-      if (response.statusCode == 401 &&
-          response.requestOptions.extra['noAuth'] != true) {
-        await _session.clear();
-        onUnauthorized?.call();
+      final token = response.requestOptions.extra.remove('sessionToken');
+      if (_closed) { handler.reject(DioException(requestOptions:response.requestOptions,error:'Session client closed')); return; }
+      if (response.statusCode == 401 && token is String) {
+        if (await _session.clearIfToken(token)) onUnauthorized?.call();
+      }
+      if (response.statusCode != null && response.statusCode! >= 300 && response.statusCode! < 400) {
+        handler.reject(DioException(requestOptions:response.requestOptions,error:'Unexpected API redirect'));
+        return;
       }
       handler.next(response);
     }));
@@ -32,6 +54,9 @@ class ApiClient {
   final SecureSessionStore _session;
   final Dio dio;
   void Function()? onUnauthorized;
+  bool _closed = false;
+  String? _boundToken;
+  void close() { _closed = true; _boundToken = null; onUnauthorized = null; dio.close(force: true); }
 
   Future<ApiResponse<T>> mutate<T>(
       String path, String method, T Function(Object?) parse,

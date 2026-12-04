@@ -1,4 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/theme/notiq_theme.dart';
+import '../../core/widgets/notiq_page_state.dart';
+import 'package:file_picker/file_picker.dart';
+import 'inbox_media.dart';
+import 'inbox_media_view.dart';
+import 'package:speech_to_text/speech_to_text.dart' as speech;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'inbox_repository.dart';
 import 'inbox_models.dart';
@@ -19,6 +26,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   bool loadingMore = false;
   bool moreFailed = false;
   int listGeneration = 0;
+  Timer? _refreshTimer;
   String? paginationError;
   bool unreadOnly = false;
   String search = '';
@@ -26,6 +34,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   int? selectedTagId;
   int? statusFilter;
   int? modeFilter;
+  int? channelFilter;
+  InboxFilter get activeFilter => (page: 1, search: search, status: statusFilter, mode: modeFilter, channel: channelFilter, unreadOnly: unreadOnly, tagId: selectedTagId);
   final searchController = TextEditingController();
   late final ProviderSubscription<AsyncValue<InboxRealtimeEvent>> realtimeSubscription;
 
@@ -40,14 +50,18 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     });
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       if (next.valueOrNull != null && mounted) {
-        // Refresh the first page without losing already loaded older conversations.
-        ref.invalidate(inboxFilteredProvider((page: 1, search: search, status: statusFilter, mode: modeFilter)));
+        // Collapse bursts of message/status events into one list refresh.
+        _refreshTimer ??= Timer(const Duration(milliseconds: 250), () {
+          _refreshTimer = null;
+          if (mounted) ref.invalidate(inboxFilteredProvider(activeFilter));
+        });
       }
     });
   }
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     realtimeSubscription.close();
     searchController.dispose();
     scrollController.dispose();
@@ -66,7 +80,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
 
   Future<void> _loadMore() async {
     if (loadingMore || !mounted) return;
-    final filter = (page: 1, search: search, status: statusFilter, mode: modeFilter);
+    final filter = activeFilter;
     final current = ref.read(inboxFilteredProvider(filter)).valueOrNull;
     if (current == null || page >= current.totalPages) return;
     final generation = listGeneration;
@@ -78,7 +92,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     try {
       final next = await ref.read(inboxRepositoryProvider).conversations(
         page: nextPage, search: expectedSearch,
-        status: expectedStatus, mode: expectedMode,
+        status: expectedStatus, mode: expectedMode, channel: filter.channel,
+        unreadOnly: filter.unreadOnly, tagId: filter.tagId,
       );
       if (!mounted || generation != listGeneration || search != expectedSearch ||
           statusFilter != expectedStatus || modeFilter != expectedMode) {
@@ -176,8 +191,9 @@ class _InboxPageState extends ConsumerState<InboxPage> {
 
   @override
   Widget build(BuildContext context) {
-    final filter = (page: 1, search: search, status: statusFilter, mode: modeFilter);
+    final filter = activeFilter;
     final result = ref.watch(inboxFilteredProvider(filter));
+    final counts = ref.watch(inboxUnreadCountsProvider).valueOrNull;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
@@ -191,6 +207,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
               if (value == 'refresh') {
                 setState(resetInbox);
                 ref.invalidate(inboxFilteredProvider(filter));
+                ref.invalidate(inboxUnreadCountsProvider);
               } else if (value == 'filters') {
                 _showAdvancedFilters();
               }
@@ -218,6 +235,18 @@ class _InboxPageState extends ConsumerState<InboxPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Row(children: [for (final channel in <int?>[null, ...InboxChannel.supported]) Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text('${InboxChannel.label(channel)}${counts == null ? '' : ' (${channel == null ? counts.values.fold<int>(0, (a,b) => a+b) : counts[channel] ?? 0})'}'),
+                  selected: channelFilter == channel,
+                  onSelected: (_) => setState(() { channelFilter = channel; resetInbox(); }),
+                ),
+              )]),
+            ),
             if (searchOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -262,7 +291,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                 FilterChip(
                   label: const Text('Unread'),
                   selected: unreadOnly,
-                  onSelected: (value) => setState(() => unreadOnly = value),
+                  onSelected: (value) => setState(() { unreadOnly = value; resetInbox(); }),
                 ),
                 const SizedBox(width: 8),
                 const Tooltip(
@@ -280,9 +309,9 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                         child: const Text('Retry labels'),
                       ),
                       data: (items) => PopupMenuButton<int?>(
-                        tooltip: 'Filter labels on this page',
+                        tooltip: 'Filter labels',
                         enabled: items.isNotEmpty,
-                        onSelected: (id) => setState(() => selectedTagId = id),
+                        onSelected: (id) => setState(() { selectedTagId = id; resetInbox(); }),
                         itemBuilder: (_) => [
                           const PopupMenuItem<int?>(value: null, child: Text('All labels')),
                           ...items.map((tag) => PopupMenuItem<int?>(
@@ -313,12 +342,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             const Divider(height: 1),
             Expanded(
               child: result.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, __) => Center(child: FilledButton.icon(
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Retry inbox'),
-                  onPressed: () => ref.invalidate(inboxFilteredProvider(filter)),
-                )),
+                loading: () => const NotiqPageState.loading(),
+                error: (_, __) => NotiqPageState.error(title: 'Inbox could not be loaded', onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
                 data: (data) {
                   final refreshedIds = data.items.map((item) => item.id).toSet();
                   final combined = [
@@ -334,6 +359,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                     onRefresh: () async {
                       setState(resetInbox);
                       ref.invalidate(inboxFilteredProvider(filter));
+                      ref.invalidate(inboxUnreadCountsProvider);
                       await ref.read(inboxFilteredProvider(filter).future);
                     },
                     child: ListView.separated(
@@ -352,7 +378,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                                 const SizedBox(height: 12),
                                 const Text('No matching conversations'),
                                 const SizedBox(height: 4),
-                                Text('Unread and label filters apply to this page; search, status and mode apply across pages.',
+                                Text('Try changing your inbox filters.',
                                     textAlign: TextAlign.center,
                                     style: theme.textTheme.bodySmall),
                               ],
@@ -393,7 +419,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                           subtitle: Padding(
                             padding: const EdgeInsets.only(top: 5),
                             child: Text(
-                              item.preview.isEmpty ? 'No message preview' : item.preview,
+                              '${InboxChannel.label(item.channel)} · ${item.preview.isEmpty ? 'No message preview' : item.preview}',
                               maxLines: 2, overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall,
                             ),
@@ -445,30 +471,69 @@ class ConversationPage extends ConsumerStatefulWidget {
 class _ConversationPageState extends ConsumerState<ConversationPage> {
   final controller = TextEditingController();
   bool sending = false;
+  bool uploading = false;
+  InboxAttachment? attachment;
+  final speech.SpeechToText recognizer = speech.SpeechToText();
+  bool dictating = false;
+  bool startingDictation = false;
+  int dictationGeneration = 0;
   bool markingRead = false;
+  bool loadingOlder = false;
+  String? historyError;
+  final List<InboxMessage> olderMessages = [];
+  InboxHistoryPage? olderPage;
+  Timer? _historyRefreshTimer;
   String? error;
   InboxConversation? currentConversation;
+  int get channel => widget.initialConversation?.channel ?? 0;
   late final ProviderSubscription<AsyncValue<InboxRealtimeEvent>> realtimeSubscription;
 
   @override
   void initState() {
     super.initState();
     currentConversation = widget.initialConversation;
+    if ((currentConversation?.unreadCount ?? 0) > 0 && InboxChannel.supported.contains(channel)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) markRead(); });
+    }
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       final event = next.valueOrNull;
       if (event == null || !mounted) return;
       if (event.conversationId == null ||
           event.conversationId == widget.conversationId) {
-        ref.invalidate(inboxMessagesProvider(widget.conversationId));
+        _historyRefreshTimer ??= Timer(const Duration(milliseconds: 250), () {
+          _historyRefreshTimer = null;
+          if (mounted) ref.invalidate(inboxHistoryProvider(widget.conversationId));
+        });
       }
     });
   }
 
   @override
   void dispose() {
+    _historyRefreshTimer?.cancel();
+    dictationGeneration++;
+    recognizer.cancel();
     realtimeSubscription.close();
     controller.dispose();
     super.dispose();
+  }
+
+  Future<void> loadOlder(InboxHistoryPage latest) async {
+    final cursor = (olderPage ?? latest).nextBeforeMessageId;
+    if (loadingOlder || cursor == null) return;
+    setState(() { loadingOlder = true; historyError = null; });
+    try {
+      final next = await ref.read(inboxRepositoryProvider).history(widget.conversationId, beforeMessageId: cursor);
+      if (!mounted) return;
+      if (next.hasMore && (next.nextBeforeMessageId == null || next.nextBeforeMessageId! >= cursor)) {
+        throw const FormatException('Invalid history cursor');
+      }
+      setState(() { olderMessages.addAll(next.items); olderPage = next; });
+    } catch (_) {
+      if (mounted) setState(() => historyError = 'Could not load older messages. Retry.');
+    } finally {
+      if (mounted) setState(() => loadingOlder = false);
+    }
   }
 
   Future<void> openDetails() async {
@@ -483,8 +548,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         child: InboxDetailsSheet(
           conversation: conversation,
           onUpdated: (updated) {
-            if (mounted) setState(() => currentConversation = updated);
+            if (!mounted) return;
+            setState(() => currentConversation = updated);
             ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
           },
         ),
       ),
@@ -499,7 +566,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         child: Consumer(builder: (context, ref, _) {
           final result = ref.watch(inboxQuickRepliesProvider);
           return result.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
+            loading: () => const NotiqPageState.loading(),
             error: (_, __) => Center(child: TextButton(
               onPressed: () => ref.invalidate(inboxQuickRepliesProvider),
               child: const Text('Retry loading quick replies'),
@@ -545,18 +612,135 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     controller.selection = TextSelection.collapsed(offset: controller.text.length);
   }
 
+  Future<void> toggleDictation() async {
+    if (startingDictation || sending || currentConversation?.canReply != true) return;
+    if (dictating) { await recognizer.stop(); if (mounted) setState(() => dictating = false); return; }
+    final generation = ++dictationGeneration;
+    setState(() { startingDictation = true; error = null; });
+    try {
+      final available = await recognizer.initialize(
+        onStatus: (status) {
+          if (mounted && (status == 'done' || status == 'notListening')) {
+            setState(() => dictating = false);
+          }
+        },
+        onError: (_) {
+          if (mounted) setState(() { dictating = false; error = 'Voice typing unavailable. Check microphone permission and retry.'; });
+        },
+        options: [speech.SpeechToText.androidNoBluetooth],
+      );
+      if (!mounted || generation != dictationGeneration) return;
+      if (!available) { setState(() => error = 'Voice typing is not available on this device.'); return; }
+      setState(() => dictating = true);
+      await recognizer.listen(
+        onResult: (result) {
+          if (!mounted || generation != dictationGeneration || !result.finalResult ||
+              sending || currentConversation?.canReply != true) return;
+          final transcript = result.recognizedWords.trim();
+          if (transcript.isEmpty) return;
+          final value = [controller.text.trimRight(), transcript].where((s) => s.isNotEmpty).join(' ');
+          controller.value = TextEditingValue(text: value,
+            selection: TextSelection.collapsed(offset: value.length));
+        },
+        listenOptions: speech.SpeechListenOptions(partialResults: false,
+          listenMode: speech.ListenMode.dictation, cancelOnError: true),
+      );
+      if (!mounted) { await recognizer.cancel(); return; }
+      setState(() => dictating = recognizer.isListening);
+    } catch (_) {
+      if (mounted) setState(() { dictating = false; error = 'Could not start voice typing.'; });
+    } finally {
+      if (mounted) setState(() => startingDictation = false);
+    }
+  }
+
+  Future<void> showMediaGallery() async {
+    final latest = ref.read(inboxHistoryProvider(widget.conversationId)).valueOrNull;
+    final byId = {for (final m in olderMessages) m.id: m,
+      for (final m in latest?.items ?? <InboxMessage>[]) m.id: m};
+    final items = byId.values.where((m) => m.hasAttachment &&
+      InboxMediaRules.safeUri(m.attachmentUrl) != null).toList()
+      ..sort((a,b) => b.id.compareTo(a.id));
+    await showModalBottomSheet<void>(context: context, isScrollControlled: true,
+      showDragHandle: true, builder: (context) => SafeArea(child: FractionallySizedBox(
+        heightFactor: .8, child: Column(children: [
+          const ListTile(title: Text('Media & documents'),
+            subtitle: Text('Attachments in loaded messages. Load older messages to see more.')),
+          Expanded(child: items.isEmpty ? const Center(child: Text('No attachments found.')) :
+            ListView.separated(itemCount: items.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) => ListTile(
+                title: InboxMediaView(key: ValueKey(items[index].id), message: items[index],
+                  foreground: Theme.of(context).colorScheme.onSurface),
+                subtitle: Text(items[index].attachmentName),
+              ))),
+        ]))));
+  }
+
+  Future<void> openAttachmentMenu() async {
+    final extensions = await showModalBottomSheet<List<String>>(context: context,
+      showDragHandle: true, builder: (context) => SafeArea(child: Column(
+        mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.description_outlined), title: const Text('Document'),
+            onTap: () => Navigator.pop(context, <String>['pdf', 'docx'])),
+          ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Photos and videos'),
+            onTap: () => Navigator.pop(context, <String>['jpg', 'jpeg', 'png', 'mp4'])),
+          ListTile(leading: const Icon(Icons.music_note_outlined), title: const Text('Audio file'),
+            onTap: () => Navigator.pop(context, <String>['mp3', 'ogg'])),
+        ])));
+    if (mounted && extensions != null) await chooseAttachment(extensions);
+  }
+
+  Future<void> chooseAttachment(List<String> extensions) async {
+    if (uploading || sending || channel != InboxChannel.whatsapp || currentConversation?.canReply != true) return;
+    setState(() { uploading = true; error = null; });
+    try {
+      final selection = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: extensions,
+        withReadStream: true, withData: false,
+      );
+      if (!mounted || selection == null || selection.files.isEmpty) return;
+      final file = selection.files.single;
+      final validation = InboxMediaRules.validateFile(file.name, file.size);
+      if (validation != null) { setState(() => error = validation); return; }
+      final stream = file.readStream;
+      if (stream == null) { setState(() => error = 'Cannot read selected file.'); return; }
+      final bytes = <int>[];
+      await for (final chunk in stream) {
+        if (!mounted) return;
+        if (bytes.length + chunk.length > file.size) throw const FormatException('File size changed');
+        bytes.addAll(chunk);
+      }
+      if (!mounted) return;
+      if (bytes.length != file.size) throw const FormatException('Incomplete file');
+      final uploaded = await ref.read(inboxRepositoryProvider).uploadAttachment(file.name, bytes);
+      if (mounted) setState(() => attachment = uploaded);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Attachment upload failed. Please retry.');
+    } finally {
+      if (mounted) setState(() => uploading = false);
+    }
+  }
+
   Future<void> sendReply() async {
     final body = controller.text.trim();
-    if (body.isEmpty || sending || currentConversation?.mode != 2) return;
+    if ((body.isEmpty && attachment == null) || sending || uploading || dictating || startingDictation || currentConversation?.canReply != true) return;
+    if (channel == InboxChannel.whatsapp) {
+      final validation = InboxMediaRules.validateBody(body, attachment?.mime);
+      if (validation != null) { setState(() => error = validation); return; }
+    }
     setState(() { sending = true; error = null; });
     try {
-      await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body);
+      await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body, channel: channel, attachment: attachment);
       if (!mounted) return;
       controller.clear();
-      ref.invalidate(inboxMessagesProvider(widget.conversationId));
+      setState(() => attachment = null);
+      ref.invalidate(inboxHistoryProvider(widget.conversationId));
       ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
     } catch (_) {
-      if (mounted) setState(() => error = 'Reply failed. Please retry.');
+      if (mounted) setState(() => error = 'Reply not confirmed. Refresh the conversation before retrying to avoid duplicates.');
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -566,8 +750,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     if (markingRead) return;
     setState(() { markingRead = true; error = null; });
     try {
-      await ref.read(inboxRepositoryProvider).markRead(widget.conversationId);
+      final updated = await ref.read(inboxRepositoryProvider).markRead(widget.conversationId, channel: channel);
+      if (!mounted) return;
+      setState(() => currentConversation = updated);
       ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Marked as read')),
@@ -582,7 +769,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   @override
   Widget build(BuildContext context) {
-    final messages = ref.watch(inboxMessagesProvider(widget.conversationId));
+    final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
@@ -602,7 +789,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             children: [
               Text(widget.title, overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleMedium),
-              Text('WhatsApp conversation', style: theme.textTheme.bodySmall),
+              Text('${InboxChannel.label(channel)} conversation', style: theme.textTheme.bodySmall),
             ],
           )),
         ]),
@@ -610,18 +797,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           IconButton(
             tooltip: 'Conversation details',
             icon: const Icon(Icons.tune_rounded),
-            onPressed: currentConversation == null ? null : openDetails,
+            onPressed: currentConversation == null || !InboxChannel.supported.contains(channel) ? null : openDetails,
           ),
-          IconButton(
-            tooltip: 'Mark as read',
-            icon: const Icon(Icons.mark_email_read_outlined),
-            onPressed: markingRead ? null : markRead,
-          ),
-          IconButton(
-            tooltip: 'Refresh messages',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => ref.invalidate(inboxMessagesProvider(widget.conversationId)),
-          ),
+          PopupMenuButton<String>(tooltip: 'Conversation actions', onSelected: (action) {
+            if (action == 'read') { markRead(); }
+            else if (action == 'media') { showMediaGallery(); }
+            else if (action == 'refresh') { ref.invalidate(inboxHistoryProvider(widget.conversationId)); }
+          }, itemBuilder: (_) => [
+            PopupMenuItem(value: 'read', enabled: !markingRead && InboxChannel.supported.contains(channel), child: const Text('Mark as read')),
+            const PopupMenuItem(value: 'media', child: Text('Media & documents')),
+            const PopupMenuItem(value: 'refresh', child: Text('Refresh messages')),
+          ]),
         ],
       ),
       body: SafeArea(
@@ -656,31 +842,39 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               )],
             ),
           Expanded(child: messages.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (_, __) => Center(child: FilledButton(
-              onPressed: () => ref.invalidate(inboxMessagesProvider(widget.conversationId)),
-              child: const Text('Retry loading messages'),
-            )),
-            data: (items) => items.isEmpty
-                ? const Center(child: Text('No messages yet'))
-                : ListView.builder(
+            loading: () => const NotiqPageState.loading(),
+            error: (_, __) => NotiqPageState.error(title: 'Messages could not be loaded', onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
+            data: (latest) {
+              final byId = {for (final item in olderMessages) item.id: item,
+                for (final item in latest.items) item.id: item};
+              final items = byId.values.toList()..sort((a,b) => a.id.compareTo(b.id));
+              final more = (olderPage ?? latest).hasMore;
+              if (items.isEmpty && !more) return const NotiqPageState.empty(title: 'No messages yet', icon: Icons.chat_bubble_outline);
+              return ListView.builder(
                     padding: const EdgeInsets.fromLTRB(12, 16, 12, 18),
-                    itemCount: items.length,
+                    itemCount: items.length + (more ? 1 : 0),
                     itemBuilder: (context, index) {
-                      final message = items[index];
+                      if (more && index == 0) {
+                        return TextButton(
+                          onPressed: loadingOlder ? null : () => loadOlder(latest),
+                          child: Text(loadingOlder ? 'Loading older messages…' : historyError ?? 'Load older messages'),
+                        );
+                      }
+                      final message = items[index - (more ? 1 : 0)];
                       final outbound = message.direction == 2 ||
                           message.direction?.toString().toLowerCase() == 'outbound';
                       return Align(
                         alignment: outbound ? Alignment.centerRight : Alignment.centerLeft,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
-                            maxWidth: MediaQuery.sizeOf(context).width * .82,
+                            maxWidth: (MediaQuery.sizeOf(context).width * (MediaQuery.sizeOf(context).width < 360 ? .92 : .82)).clamp(0.0, 560.0).toDouble(),
                           ),
                           child: Padding(
                             padding: const EdgeInsets.only(bottom: 9),
                             child: DecoratedBox(
                               decoration: BoxDecoration(
-                                color: outbound ? colors.primary : colors.surfaceContainerLow,
+                                color: outbound ? NotiqTheme.outgoingBubble(colors) : NotiqTheme.incomingBubble(colors),
+                                border: outbound ? null : Border.all(color: colors.outlineVariant),
                                 borderRadius: BorderRadius.only(
                                   topLeft: const Radius.circular(16),
                                   topRight: const Radius.circular(16),
@@ -692,22 +886,23 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 14, vertical: 11),
                                 child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
+                                    if (message.content.isNotEmpty || !message.hasAttachment) Text(
                                       message.content.isEmpty
                                           ? '[Non-text message]' : message.content,
                                       style: TextStyle(
-                                        color: outbound ? colors.onPrimary : colors.onSurface,
+                                        color: outbound ? NotiqTheme.outgoingText(colors) : colors.onSurface,
                                         height: 1.35,
                                       ),
                                     ),
-                                    if (message.messageType.isNotEmpty &&
+                                    if (message.hasAttachment) InboxMediaView(message: message, foreground: outbound ? NotiqTheme.outgoingText(colors) : colors.onSurface),
+                                    if (!message.hasAttachment && message.messageType.isNotEmpty &&
                                         message.messageType.toLowerCase() != 'text') ...[
                                       const SizedBox(height: 4),
                                       Text('Type: ${message.messageType}',
                                         style: TextStyle(fontSize: 11,
-                                          color: outbound ? colors.onPrimary : colors.onSurfaceVariant)),
+                                          color: outbound ? NotiqTheme.outgoingText(colors) : colors.onSurfaceVariant)),
                                     ],
                                     if (message.createdAt != null) ...[
                                       const SizedBox(height: 5),
@@ -716,7 +911,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                                         style: TextStyle(
                                           fontSize: 10,
                                           color: outbound
-                                              ? colors.onPrimary.withValues(alpha: .78)
+                                              ? NotiqTheme.outgoingText(colors).withValues(alpha: .78)
                                               : colors.onSurfaceVariant,
                                         ),
                                       ),
@@ -729,43 +924,67 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         ),
                       );
                     },
-                  ),
+                  );
+            },
           )),
+          if (uploading) const LinearProgressIndicator(),
+          if (attachment != null)
+            ListTile(
+              leading: const Icon(Icons.attach_file),
+              title: Text(attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${(attachment!.size / InboxMediaRules.mb).toStringAsFixed(2)} MB · Ready to send'),
+              trailing: IconButton(
+                tooltip: 'Remove attachment',
+                onPressed: sending || uploading ? null : () => setState(() => attachment = null),
+                icon: const Icon(Icons.close),
+              ),
+            ),
           Container(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             decoration: BoxDecoration(
               color: colors.surface,
               border: Border(top: BorderSide(color: theme.dividerColor)),
             ),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+              if (channel == InboxChannel.whatsapp) IconButton(
+                tooltip: 'Attach file',
+                onPressed: sending || uploading || currentConversation?.canReply != true ? null : openAttachmentMenu,
+                icon: const Icon(Icons.attach_file_rounded),
+              ),
               IconButton(
                 tooltip: 'Quick replies',
-                onPressed: sending || currentConversation?.mode != 2 ? null : insertQuickReply,
+                onPressed: sending || currentConversation?.canReply != true ? null : insertQuickReply,
                 icon: const Icon(Icons.bolt_outlined),
               ),
+              const Spacer(),
+              IconButton(tooltip: dictating ? 'Stop voice typing' : 'Start voice typing', onPressed: sending || startingDictation || currentConversation?.canReply != true ? null : toggleDictation, icon: Icon(dictating ? Icons.mic : Icons.mic_none, color: dictating ? colors.error : null)),
+              ]),
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Expanded(child: TextField(
                 controller: controller,
-                enabled: !sending && currentConversation?.mode == 2,
+                enabled: !sending && currentConversation?.canReply == true,
                 minLines: 1,
                 maxLines: 4,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
-                  hintText: currentConversation?.mode == 2
+                  hintText: currentConversation?.canReply == true
                       ? 'Write a reply...' : 'Switch to Human mode to reply',
                   isDense: true,
+
                 ),
               )),
               const SizedBox(width: 8),
               IconButton.filled(
                 tooltip: 'Send reply',
-                onPressed: sending || currentConversation?.mode != 2 ? null : sendReply,
+                onPressed: sending || uploading || dictating || startingDictation || currentConversation?.canReply != true ? null : sendReply,
                 icon: sending
                     ? const SizedBox(width: 18, height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2,
-                            color: Colors.white))
+                            color: colors.onPrimary))
                     : const Icon(Icons.send_rounded),
               ),
-            ]),
+            ]),]),
           ),
         ]),
       ),

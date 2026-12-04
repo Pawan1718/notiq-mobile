@@ -7,41 +7,65 @@ class NotiqTheme {
   static const violet = Color(0xFF635BFF);
   static const teal = Color(0xFF18B6A4);
   static const dark = Color(0xFF11182B);
-  static const canvas = Color(0xFFF8F9FC);
-  static const ink = Color(0xFF172038);
+  static const canvas = Color(0xFFF8F9FB);
+  static const ink = Color(0xFF17191F);
   static const muted = Color(0xFF667085);
-  static const darkSurface = Color(0xFF1B2438);
+  static const darkSurface = Color(0xFF121722);
+  static const darkCanvas = Color(0xFF0C1018);
+  static const darkPrimary = Color(0xFF8D84FF);
+  static const radiusSmall = 8.0;
+  static const radiusControl = 12.0;
+  static const radiusCard = 16.0;
+  static const pagePadding = 16.0;
+  static const success = Color(0xFF16A34A);
+  static const warning = Color(0xFFF59E0B);
+  static const danger = Color(0xFFDC2626);
+  static const info = Color(0xFF0284C7);
+  static Color outgoingBubble(ColorScheme s) => s.brightness == Brightness.dark ? s.primary : const Color(0xFFEEEAFE);
+  static Color outgoingText(ColorScheme s) => s.brightness == Brightness.dark ? s.onPrimary : s.onSurface;
+  static Color incomingBubble(ColorScheme s) => s.brightness == Brightness.dark ? s.surfaceContainerLow : s.surface;
 
   static ThemeData light() => _build(Brightness.light);
   static ThemeData darkTheme() => _build(Brightness.dark);
 
   static ThemeData _build(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
+    final primary = isDark ? darkPrimary : violet;
+    final outline = isDark ? const Color(0xFF252D3B) : const Color(0xFFE8EAF0);
+    final subtle = isDark ? const Color(0xFFA3ACC0) : muted;
     final scheme = ColorScheme.fromSeed(
       seedColor: violet,
       brightness: brightness,
     ).copyWith(
-      primary: violet,
-      onPrimary: Colors.white,
+      primary: primary,
+      onPrimary: isDark ? darkCanvas : Colors.white,
+      primaryContainer: isDark ? const Color(0xFF2D2951) : const Color(0xFFEEF0FF),
+      onPrimaryContainer: isDark ? const Color(0xFFD8D4FF) : const Color(0xFF4F46E5),
       secondary: teal,
       surface: isDark ? darkSurface : Colors.white,
-      onSurface: isDark ? const Color(0xFFF2F4FF) : ink,
+      surfaceContainerLow: isDark ? const Color(0xFF181E2A) : const Color(0xFFF4F6F8),
+      surfaceContainerHighest: isDark ? const Color(0xFF202735) : const Color(0xFFEEF1F5),
+      onSurface: isDark ? const Color(0xFFF6F7FB) : ink,
+      onSurfaceVariant: subtle,
+      outlineVariant: outline,
+      outline: isDark ? const Color(0xFF343D4D) : const Color(0xFFD8DCE5),
+      error: isDark ? const Color(0xFFFFB4AB) : danger,
+      onError: isDark ? const Color(0xFF690005) : Colors.white,
     );
-
-    final outline = isDark ? const Color(0xFF394158) : const Color(0xFFDDE2EC);
-    final subtle = isDark ? const Color(0xFFABB6C9) : muted;
 
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor: isDark ? dark : canvas,
+      scaffoldBackgroundColor: isDark ? darkCanvas : canvas,
       splashFactory: InkRipple.splashFactory,
       appBarTheme: AppBarTheme(
-        backgroundColor: isDark ? dark : canvas,
+        backgroundColor: isDark ? darkCanvas : canvas,
         foregroundColor: scheme.onSurface,
         centerTitle: false,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(
           color: scheme.onSurface,
           fontSize: 20,
@@ -54,32 +78,32 @@ class NotiqTheme {
         elevation: 0,
         margin: const EdgeInsets.symmetric(vertical: 6),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(radiusCard),
           side: BorderSide(color: outline),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: scheme.surface,
-        floatingLabelStyle: const TextStyle(color: violet),
+        floatingLabelStyle: TextStyle(color: primary),
         hintStyle: TextStyle(color: subtle),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(radiusControl)),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(radiusControl),
           borderSide: BorderSide(color: outline),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: violet, width: 1.6),
+          borderRadius: BorderRadius.circular(radiusControl),
+          borderSide: BorderSide(color: primary, width: 1.6),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: violet,
-          foregroundColor: Colors.white,
+          backgroundColor: primary,
+          foregroundColor: scheme.onPrimary,
           minimumSize: const Size(64, 50),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radiusControl)),
           textStyle: const TextStyle(fontWeight: FontWeight.w700),
         ),
       ),
@@ -87,21 +111,29 @@ class NotiqTheme {
         style: OutlinedButton.styleFrom(
           side: BorderSide(color: outline),
           minimumSize: const Size(64, 48),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radiusControl)),
         ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: scheme.surface,
-        selectedColor: violet.withValues(alpha: 0.14),
+        selectedColor: scheme.primaryContainer,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: scheme.surface,
-        indicatorColor: violet.withValues(alpha: 0.15),
+        indicatorColor: scheme.primaryContainer,
         labelTextStyle: WidgetStateProperty.all(
           const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),
       ),
+      listTileTheme: ListTileThemeData(iconColor: scheme.onSurfaceVariant, textColor: scheme.onSurface, minVerticalPadding: 8),
+      dialogTheme: DialogThemeData(backgroundColor: scheme.surface, surfaceTintColor: Colors.transparent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radiusCard))),
+      bottomSheetTheme: BottomSheetThemeData(backgroundColor: scheme.surface, surfaceTintColor: Colors.transparent, showDragHandle: true, shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(radiusCard)))),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(backgroundColor: scheme.primary, foregroundColor: scheme.onPrimary, elevation: 2, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radiusCard))),
+      snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radiusControl))),
+      popupMenuTheme: PopupMenuThemeData(color: scheme.surface, surfaceTintColor: Colors.transparent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radiusControl))),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: scheme.primary, linearTrackColor: scheme.surfaceContainerHighest),
+      dividerTheme: DividerThemeData(color: outline, thickness: 1),
       dividerColor: outline,
       textTheme: TextTheme(
         headlineSmall: TextStyle(
