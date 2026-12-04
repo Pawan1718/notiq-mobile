@@ -29,7 +29,9 @@ class InboxMediaRules {
     if (value.contains(RegExp(r'\s'))) return null;
     final uri = Uri.tryParse(value);
     if (uri == null || uri.scheme.toLowerCase() != 'https' ||
-        uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+        uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      return null;
+    }
     return uri;
   }
 }

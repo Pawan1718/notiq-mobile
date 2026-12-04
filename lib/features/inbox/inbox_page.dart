@@ -635,7 +635,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       await recognizer.listen(
         onResult: (result) {
           if (!mounted || generation != dictationGeneration || !result.finalResult ||
-              sending || currentConversation?.canReply != true) return;
+              sending || currentConversation?.canReply != true) {
+            return;
+          }
           final transcript = result.recognizedWords.trim();
           if (transcript.isEmpty) return;
           final value = [controller.text.trimRight(), transcript].where((s) => s.isNotEmpty).join(' ');
@@ -979,7 +981,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                 tooltip: 'Send reply',
                 onPressed: sending || uploading || dictating || startingDictation || currentConversation?.canReply != true ? null : sendReply,
                 icon: sending
-                    ? const SizedBox(width: 18, height: 18,
+                    ? SizedBox(width: 18, height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2,
                             color: colors.onPrimary))
                     : const Icon(Icons.send_rounded),

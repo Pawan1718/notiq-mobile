@@ -35,7 +35,7 @@ class NotiqPageState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (isLoading) {
-      return const Center(child: Semantics(label: 'Loading', child: CircularProgressIndicator()));
+      return Center(child: Semantics(label: 'Loading', child: const CircularProgressIndicator()));
     }
     final theme = Theme.of(context);
     return Center(

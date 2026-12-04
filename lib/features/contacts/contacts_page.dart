@@ -382,7 +382,7 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
             if (accepted != true || !mounted) return;
             final repo = ref.read(contactRepositoryProvider);
             if (action == 'delete') { await repo.deleteContact(widget.id!); } else { await repo.setActive(widget.id!, !detail!.valueOrNull!.active); }
-            if (mounted) Navigator.pop(context);
+            if (context.mounted) Navigator.pop(context);
           } catch (e) { if (mounted) setState(() => error = '$e'); }
           finally { if (mounted) setState(() => saving = false); }
         }, itemBuilder: (_) => [PopupMenuItem(value:'active',child:Text(detail!.valueOrNull!.active ? 'Deactivate' : 'Activate')),const PopupMenuItem(value:'delete',child:Text('Delete contact'))])],

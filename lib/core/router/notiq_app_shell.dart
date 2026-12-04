@@ -83,7 +83,9 @@ class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindi
       final previous = lastUnread;
       lastUnread = total;
       if (previous == null || total <= previous || navigationShell.currentIndex == 1 ||
-          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
       final messenger = ScaffoldMessenger.maybeOf(context);
       messenger?.hideCurrentSnackBar();
       messenger?.showSnackBar(SnackBar(
