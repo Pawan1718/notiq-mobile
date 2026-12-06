@@ -93,6 +93,13 @@ class InboxMessage {
   final String messageType;
   final bool hasAttachment;
   final String attachmentName, attachmentUrl, attachmentMimeType;
+  InboxMessage withStatus(Object? value) => InboxMessage(
+    id: id, content: content, direction: direction, createdAt: createdAt,
+    status: value, messageType: messageType, hasAttachment: hasAttachment,
+    attachmentName: attachmentName, attachmentUrl: attachmentUrl,
+    attachmentMimeType: attachmentMimeType,
+  );
+
   factory InboxMessage.fromJson(Object? data) {
     if (data is! Map<String, dynamic>) {
       throw const FormatException('Invalid message');
@@ -156,4 +163,41 @@ class InboxHistoryPage {
     return InboxHistoryPage(items: items, hasMore: data['hasMore'] == true,
       nextBeforeMessageId: (data['nextBeforeMessageId'] as num?)?.toInt());
   }
+}
+
+String? inboxDeliveryLabel(Object? value) => switch (value.toString().toLowerCase()) {
+  '1' || 'draft' => 'Draft',
+  '2' || 'queued' => 'Queued',
+  '3' || 'scheduled' => 'Scheduled',
+  '4' || 'sent' => 'Sent',
+  '5' || 'delivered' => 'Delivered',
+  '6' || 'failed' => 'Failed',
+  '7' || 'cancelled' => 'Cancelled',
+  '8' || 'read' => 'Read',
+  '9' || 'processing' => 'Processing',
+  _ => null,
+};
+
+/// Merge only matching, server-supplied collaboration fields.
+InboxConversation? applyInboxConversationUpdate(InboxConversation old, Map<String, dynamic> raw) {
+  final p = {for (final e in raw.entries) e.key.toLowerCase(): e.value};
+  if (int.tryParse('${p['conversationid']}') != old.id) return null;
+  try {
+    return InboxConversation(
+      id: old.id, channel: old.channel,
+      contactName: p['contactname']?.toString() ?? old.contactName,
+      phoneNumber: p['phonenumber']?.toString() ?? old.phoneNumber,
+      preview: p['lastmessagepreview']?.toString() ?? old.preview,
+      unreadCount: int.tryParse('${p['unreadcount']}') ?? old.unreadCount,
+      status: _enumNumber(p['status'], {'open':1,'resolved':2,'pending':3}, old.status),
+      mode: _enumNumber(p['mode'], {'bot':1,'human':2}, old.mode),
+      assignedUserId: p.containsKey('assigneduserid') ? int.tryParse('${p['assigneduserid']}') : old.assignedUserId,
+      assignedUserName: p.containsKey('assignedusername') ? p['assignedusername']?.toString() : old.assignedUserName,
+      tags: p['tags'] is List ? (p['tags'] as List).map((v) {
+        final t = {for (final e in (v as Map).entries) e.key.toString().toLowerCase(): e.value};
+        return InboxTag.fromJson(t);
+      }).toList() : old.tags,
+      lastMessageAtUtc: DateTime.tryParse('${p['lastmessageatutc']}') ?? old.lastMessageAtUtc,
+    );
+  } catch (_) { return null; }
 }

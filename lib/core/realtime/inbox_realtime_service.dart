@@ -7,20 +7,32 @@ import '../api/api_config.dart';
 import '../auth/auth_controller.dart';
 import '../auth/secure_session_store.dart';
 
-/// The API broadcasts tenant-scoped notifications, never full message content.
+enum InboxConnectionState { connecting, connected, reconnecting, disconnected }
+
+/// Tenant-scoped notifications; content is never logged.
 class InboxRealtimeEvent {
-  const InboxRealtimeEvent(this.conversationId);
+  const InboxRealtimeEvent(this.conversationId, {this.state = InboxConnectionState.connected, this.requiresSync = true, this.updatedConversation, this.messageId, this.messageStatus});
 
   /// Null means the connection was restored and all visible data must be synced.
   final int? conversationId;
+  final InboxConnectionState state;
+  final bool requiresSync;
+  final Map<String, dynamic>? updatedConversation;
+  final int? messageId;
+  final Object? messageStatus;
 }
 
-final inboxRealtimeProvider =
-    StreamProvider.autoDispose<InboxRealtimeEvent>((ref) {
+final inboxRealtimeServiceProvider = Provider.autoDispose<InboxRealtimeService>((ref) {
   ref.watch(sessionEpochProvider);
   final service = InboxRealtimeService(ref.read(sessionStoreProvider));
   ref.onDispose(service.dispose);
-  unawaited(service.start());
+  return service;
+});
+
+final inboxRealtimeProvider = StreamProvider.autoDispose<InboxRealtimeEvent>((ref) {
+  final service = ref.watch(inboxRealtimeServiceProvider);
+  // Attach the stream listener before starting the connection.
+  unawaited(Future<void>.microtask(service.start));
   return service.events;
 });
 
@@ -34,6 +46,17 @@ class InboxRealtimeService {
   bool _disposed = false;
   bool _starting = false;
   int _retryCount = 0;
+  InboxConnectionState _state = InboxConnectionState.connecting;
+
+  void resume() {
+    if (_disposed) return;
+    _emit(null); // Refresh REST data even if the hub is still reconnecting.
+    if (_connection == null || _connection!.state == HubConnectionState.Disconnected) {
+      _retry?.cancel();
+      _retry = null;
+      unawaited(start());
+    }
+  }
 
   Stream<InboxRealtimeEvent> get events => _events.stream;
 
@@ -42,18 +65,25 @@ class InboxRealtimeService {
     _starting = true;
     try {
       final token = await _session.readValidToken();
-      if (_disposed || token == null) return;
+      if (_disposed) return;
+      if (token == null) { _setState(InboxConnectionState.disconnected); return; }
       final connection = _connection ??= _buildConnection(token);
       if (connection.state == HubConnectionState.Disconnected) {
+        _setState(_retryCount == 0 ? InboxConnectionState.connecting : InboxConnectionState.reconnecting);
         await connection.start();
       }
       if (_disposed) {
         await connection.stop();
         return;
       }
+      if (connection.state != HubConnectionState.Connected) return;
       _retryCount = 0;
+      _retry?.cancel();
+      _retry = null;
+      _state = InboxConnectionState.connected;
       _emit(null); // Catch notifications missed during connection downtime.
     } catch (_) {
+      _setState(InboxConnectionState.disconnected);
       _scheduleRetry();
     } finally {
       _starting = false;
@@ -84,22 +114,45 @@ class InboxRealtimeService {
         if (payload is! Map) return;
         final idValue = payload['conversationId'] ?? payload['ConversationId'];
         final id = idValue is num ? idValue.toInt() : int.tryParse('$idValue');
-        if (id != null && id > 0) _emit(id);
+        if (id == null || id <= 0) return;
+        final messageIdValue = payload['messageId'] ?? payload['MessageId'];
+        final messageId = int.tryParse('$messageIdValue');
+        _emit(id,
+          updatedConversation: name == 'conversation.updated' ? Map<String, dynamic>.from(payload) : null,
+          messageId: name == 'conversation.message.status.changed' ? messageId : null,
+          messageStatus: name == 'conversation.message.status.changed' ? payload['status'] ?? payload['Status'] : null,
+        );
       });
     }
+    connection.onreconnecting(({error}) {
+      if (!_disposed) _setState(InboxConnectionState.reconnecting);
+    });
     connection.onreconnected(({connectionId}) {
       if (_disposed) return;
       _retryCount = 0;
+      _retry?.cancel();
+      _retry = null;
+      _state = InboxConnectionState.connected;
       _emit(null);
     });
     connection.onclose(({error}) {
-      if (!_disposed) _scheduleRetry();
+      if (!_disposed) { _setState(InboxConnectionState.disconnected); _scheduleRetry(); }
     });
     return connection;
   }
 
-  void _emit(int? id) {
-    if (!_disposed && !_events.isClosed) _events.add(InboxRealtimeEvent(id));
+  void _setState(InboxConnectionState state) {
+    _state = state;
+    if (!_disposed && !_events.isClosed) {
+      _events.add(InboxRealtimeEvent(null, state: state, requiresSync: false));
+    }
+  }
+
+  void _emit(int? id, {Map<String, dynamic>? updatedConversation, int? messageId, Object? messageStatus}) {
+    if (!_disposed && !_events.isClosed) {
+      _events.add(InboxRealtimeEvent(id, state: _state,
+        updatedConversation: updatedConversation, messageId: messageId, messageStatus: messageStatus));
+    }
   }
 
   void _scheduleRetry() {

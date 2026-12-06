@@ -34,14 +34,16 @@ class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindi
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) ref.invalidate(inboxUnreadCountsProvider);
+    if (state == AppLifecycleState.resumed) {
+      ref.read(inboxRealtimeServiceProvider).resume();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final navigationShell = widget.navigationShell;
     ref.listen(inboxRealtimeProvider, (_, next) {
-      if (next.valueOrNull != null) {
+      if (next.valueOrNull?.requiresSync == true) {
         _unreadRefresh ??= Timer(const Duration(milliseconds: 250), () {
           _unreadRefresh = null;
           if (mounted) ref.invalidate(inboxUnreadCountsProvider);
