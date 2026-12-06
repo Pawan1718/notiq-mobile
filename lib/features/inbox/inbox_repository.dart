@@ -30,7 +30,7 @@ class InboxRepository {
   const InboxRepository(this._api);
   final ApiClient _api;
 
-  Future<InboxPageResult> conversations({int page = 1, String search = '', int? status, int? mode, int? channel, bool unreadOnly = false, int? tagId, String view = 'all'}) async {
+  Future<InboxPageResult> conversations({int page = 1, String search = '', int? status, int? mode, int? channel, bool unreadOnly = false, int? tagId, String view = 'all', CancelToken? cancelToken}) async {
     if (!const ['all', 'mine', 'unassigned'].contains(view)) {
       throw ArgumentError.value(view, 'view');
     }
@@ -44,7 +44,7 @@ class InboxRepository {
         if (status != null) 'status': '$status',
         if (mode != null) 'mode': '$mode',
       }).query}',
-      InboxPageResult.fromJson,
+      InboxPageResult.fromJson, cancelToken: cancelToken,
     );
     if (response.data == null) {
       throw const FormatException('Inbox data missing');
@@ -279,11 +279,11 @@ class InboxRepository {
     return null;
   }
 
-  Future<InboxHistoryPage> history(int id, {int? beforeMessageId}) async {
+  Future<InboxHistoryPage> history(int id, {int? beforeMessageId, CancelToken? cancelToken}) async {
     final response = await _api.get<InboxHistoryPage>(
       '$unifiedInboxPath/$id/history?${Uri(queryParameters: {
         'pageSize': '50', if (beforeMessageId != null) 'beforeMessageId': '$beforeMessageId',
-      }).query}', InboxHistoryPage.fromJson,
+      }).query}', InboxHistoryPage.fromJson, cancelToken: cancelToken,
     );
     if (response.data == null) throw const FormatException('Messages missing');
     return response.data!;
@@ -314,10 +314,14 @@ final inboxQuickRepliesProvider = FutureProvider.autoDispose<List<InboxQuickRepl
 
 final inboxFilteredProvider = FutureProvider.autoDispose.family<InboxPageResult,
     InboxFilter>(
-  (ref, filter) => ref.watch(inboxRepositoryProvider).conversations(
-    page: filter.page, search: filter.search,
-    status: filter.status, mode: filter.mode, channel: filter.channel,
-    unreadOnly: filter.unreadOnly, tagId: filter.tagId, view: filter.view),
+  (ref, filter) {
+    final token = CancelToken();
+    ref.onDispose(() => token.cancel('Inbox filter changed'));
+    return ref.watch(inboxRepositoryProvider).conversations(
+      page: filter.page, search: filter.search, status: filter.status, mode: filter.mode,
+      channel: filter.channel, unreadOnly: filter.unreadOnly, tagId: filter.tagId,
+      view: filter.view, cancelToken: token);
+  },
 );
 
 final inboxUnreadCountsProvider = FutureProvider.autoDispose<Map<int, int>>(
@@ -325,5 +329,9 @@ final inboxUnreadCountsProvider = FutureProvider.autoDispose<Map<int, int>>(
 );
 
 final inboxHistoryProvider = FutureProvider.autoDispose.family<InboxHistoryPage, int>(
-  (ref, id) => ref.watch(inboxRepositoryProvider).history(id),
+  (ref, id) {
+    final token = CancelToken();
+    ref.onDispose(() => token.cancel('History replaced'));
+    return ref.watch(inboxRepositoryProvider).history(id, cancelToken: token);
+  },
 );

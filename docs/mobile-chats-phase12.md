@@ -1,0 +1,7 @@
+# Phase 12 — Performance
+- Cancel obsolete inbox filter/history GETs and older-page/range requests on disposal or replacement. Writes are not cancelled or retried by this change.
+- Memoize sorted/filter-derived conversation and message rows by source identity, revision and query. Constant-time row-index lookup; lazy reverse list retains stable row keys and prunes detached keys. Offscreen rows do not request automatic keepalive.
+- Coalesce realtime list refreshes with a two-second minimum interval; explicit refresh still revalidates loaded range. Loaded range is not silently truncated.
+- Existing bounded session cache (12 filter pages, 20 history pages) now expires fallback reads after 15 minutes; identical data does not renew expiry. No persistent customer-message cache. Drafts and unconfirmed-send protection retained.
+- Dependency review: existing Dio, Riverpod, SignalR, GoRouter, file picker, speech, audio/video, secure storage, intl and URL launcher all have current feature usage. No packages removed or added. Existing startup loads secure session and initial inbox; avoid additional prefetch. No startup timing measurement or dependency binary-size audit performed.
+- Remaining risks: a very long open thread/loaded list can grow; no arbitrary trimming because it could lose visible history or draft context. Real performance and memory profiling, Flutter analyzer/build/test execution pending.

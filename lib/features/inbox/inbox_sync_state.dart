@@ -18,6 +18,19 @@ class InboxSessionCache {
   final histories = <int, InboxHistoryPage>{};
   final drafts = <int, String>{};
   final unconfirmed = <int>{};
+  final _listTimes = <InboxFilter, DateTime>{};
+  final _historyTimes = <int, DateTime>{};
+  static const cacheLifetime = Duration(minutes: 15);
+
+  InboxPageResult? cachedList(InboxFilter key) {
+    if (_closed || !_fresh(_listTimes[key])) { lists.remove(key); _listTimes.remove(key); return null; }
+    return lists[key];
+  }
+  InboxHistoryPage? cachedHistory(int key) {
+    if (_closed || !_fresh(_historyTimes[key])) { histories.remove(key); _historyTimes.remove(key); return null; }
+    return histories[key];
+  }
+  bool _fresh(DateTime? time) => time != null && DateTime.now().difference(time) < cacheLifetime;
   bool _closed = false;
   // One unconfirmed template queue request per authenticated session.
   ({int contactId, DateTime startedAt})? templateAttempt;
@@ -39,15 +52,17 @@ class InboxSessionCache {
 
   void saveList(InboxFilter key, InboxPageResult value) {
     if (_closed) return;
+    if (identical(lists[key], value)) return;
     lists.remove(key);
-    lists[key] = value;
-    while (lists.length > 12) { lists.remove(lists.keys.first); }
+    lists[key] = value; _listTimes[key] = DateTime.now();
+    while (lists.length > 12) { final oldest = lists.keys.first; lists.remove(oldest); _listTimes.remove(oldest); }
   }
   void saveHistory(int key, InboxHistoryPage value) {
     if (_closed) return;
+    if (identical(histories[key], value)) return;
     histories.remove(key);
-    histories[key] = value;
-    while (histories.length > 20) { histories.remove(histories.keys.first); }
+    histories[key] = value; _historyTimes[key] = DateTime.now();
+    while (histories.length > 20) { final oldest = histories.keys.first; histories.remove(oldest); _historyTimes.remove(oldest); }
   }
   void saveDraft(int key, String value) {
     if (_closed) return;
@@ -57,6 +72,7 @@ class InboxSessionCache {
     _closed = true;
     lists.clear();
     histories.clear();
+    _listTimes.clear(); _historyTimes.clear();
     drafts.clear();
     unconfirmed.clear();
     templateAttempt = null;

@@ -55,6 +55,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   bool loadingOlder = false;
   String? historyError;
   final List<InboxMessage> olderMessages = [];
+  int _messageRevision = 0, _sortedMessageRevision = -1;
+  InboxHistoryPage? _sortedHistory;
+  String? _sortedSearch;
+  List<InboxMessage> _sortedMessages = const [];
+  CancelToken? _olderCancel;
+  String? _lastSavedDraft;
   InboxHistoryPage? olderPage;
   InboxHistoryPage? _previousLatest;
   int? _initialUnreadBoundary;
@@ -112,6 +118,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       }
       if (event.messageId != null && inboxDeliveryLabel(event.messageStatus) != null) {
         final id = event.messageId!;
+        _messageRevision++;
         _liveStatuses[id] = mergeInboxDeliveryStatus(_liveStatuses[id], event.messageStatus)!;
         while (_liveStatuses.length > 1000) { _liveStatuses.remove(_liveStatuses.keys.first); }
         setState(() {
@@ -197,6 +204,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   }
 
   void _saveDraft() {
+    if (_lastSavedDraft == controller.text) return;
+    _lastSavedDraft = controller.text;
     _sessionCache.saveDraft(widget.conversationId, controller.text);
     if (!_foreground || !_composerFocus.hasFocus || channel != InboxChannel.whatsapp ||
         !_canReplyAsCurrentUser || controller.text.trim().isEmpty ||
@@ -233,6 +242,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     _composerFocus.removeListener(_onComposerFocus);
     _composerFocus.dispose();
     _uploadCancel?.cancel('Conversation closed');
+    _olderCancel?.cancel('Conversation closed');
     InboxPlaybackCoordinator.stop();
     controller.removeListener(_saveDraft);
     _historyRefreshTimer?.cancel();
@@ -248,14 +258,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     final fetchingGap = _historyGap;
     final cursor = fetchingGap ? _gapCursor : (olderPage ?? latest).nextBeforeMessageId;
     if (loadingOlder || cursor == null) return;
+    final token = CancelToken(); _olderCancel = token;
     setState(() { loadingOlder = true; historyError = null; });
     try {
-      final next = await ref.read(inboxRepositoryProvider).history(widget.conversationId, beforeMessageId: cursor);
+      final next = await ref.read(inboxRepositoryProvider).history(widget.conversationId, beforeMessageId: cursor, cancelToken: token);
       if (!mounted) return;
       if (next.hasMore && (next.nextBeforeMessageId == null || next.nextBeforeMessageId! >= cursor)) {
         throw const FormatException('Invalid history cursor');
       }
       setState(() {
+        _messageRevision++;
         final ids = olderMessages.map((message) => message.id).toSet();
         olderMessages.addAll(next.items.where((message) => ids.add(message.id)));
         if (fetchingGap) {
@@ -282,6 +294,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   void _acceptLatest(InboxHistoryPage data) {
     final previous = _previousLatest;
     if (identical(previous, data)) return;
+    _messageRevision++;
     if (previous != null) {
       final latestIds = data.items.map((m) => m.id).toSet();
       final archived = {for (final m in olderMessages) m.id: m,
@@ -635,7 +648,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     final state = ref.read(inboxHistoryProvider(widget.conversationId));
     if (state.asData == null || state.isLoading || state.hasError) return false;
     DateTime? lastInbound;
-    for (final message in [...olderMessages, ...state.asData!.value.items]) {
+    for (final message in state.asData!.value.items.reversed.followedBy(olderMessages.reversed)) {
       if (!const ['1', 'inbound'].contains(message.direction.toString().toLowerCase())) continue;
       final time = message.createdAt;
       if (time != null && (lastInbound == null || time.isAfter(lastInbound))) lastInbound = time;
@@ -733,7 +746,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       _sessionCache.saveHistory(widget.conversationId, messages.asData!.value);
       _acceptLatest(messages.asData!.value);
     }
-    final cached = _sessionCache.histories[widget.conversationId];
+    final cached = _sessionCache.cachedHistory(widget.conversationId);
     final visible = messages.valueOrNull ?? cached;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -871,13 +884,18 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
             loading: () => const NotiqPageState.loading(),
             error: (_, __) => NotiqPageState.error(title: 'Messages could not be loaded', onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
             data: (latest) {
-              final byId = {for (final item in olderMessages) item.id: item,
+              final query = messageSearchOpen ? messageSearch : '';
+              if (!identical(_sortedHistory, latest) || _sortedMessageRevision != _messageRevision || _sortedSearch != query) {
+                final byId = {for (final item in olderMessages) item.id: item,
                 for (final item in latest.items) item.id: item};
-              final items = byId.values.map((message) => _liveStatuses.containsKey(message.id)
+              _sortedMessages = byId.values.map((message) => _liveStatuses.containsKey(message.id)
                 ? message.withStatus(mergeInboxDeliveryStatus(message.status, _liveStatuses[message.id])) : message).where((message) => !messageSearchOpen || messageSearch.isEmpty ||
                   message.content.toLowerCase().contains(messageSearch) ||
                   (message.quotedMessage?.preview.toLowerCase().contains(messageSearch) ?? false))
                   .toList()..sort((a,b) => a.id.compareTo(b.id));
+                _sortedHistory = latest; _sortedMessageRevision = _messageRevision; _sortedSearch = query;
+              }
+              final items = _sortedMessages;
               final more = _historyGap || (olderPage ?? latest).hasMore;
               if (items.isEmpty && !more) return NotiqPageState.empty(title: messageSearchOpen ? 'No matching loaded messages' : 'No messages yet', icon: Icons.chat_bubble_outline);
               return ConversationTimeline(

@@ -84,9 +84,9 @@ class ApiClient {
     }
   }
 
-  Future<ApiResponse<T>> get<T>(String path, T Function(Object?) parse) async {
+  Future<ApiResponse<T>> get<T>(String path, T Function(Object?) parse, {CancelToken? cancelToken}) async {
     try {
-      final response = await dio.get<Object?>(path);
+      final response = await dio.get<Object?>(path, cancelToken: cancelToken);
       final body = response.data;
       if (body is! Map<String, dynamic>) {
         throw ApiFailure('Unexpected server response.',

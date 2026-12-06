@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'inbox_sync_state.dart';
 import 'inbox_channel_availability.dart';
 import 'widgets/inbox_filter_bar.dart';
@@ -33,6 +34,14 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   int listGeneration = 0;
   Timer? _refreshTimer;
   Timer? _searchTimer;
+  DateTime? _lastRealtimeRefresh;
+  CancelToken? _rangeCancel;
+  int _rowsRevision = 0;
+  InboxPageResult? _sortedSource;
+  InboxFilter? _sortedFilter;
+  int _sortedRevision = -1;
+  List<InboxConversation> _sortedRows = const [];
+  Map<int, int> _sortedIndexes = const {};
   String view = 'all';
   String? paginationError;
   String? refreshError;
@@ -59,9 +68,12 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       if (next.valueOrNull?.requiresSync == true && mounted) {
         // Collapse bursts of message/status events into one list refresh.
-        _refreshTimer ??= Timer(const Duration(milliseconds: 250), () {
+        final elapsed = _lastRealtimeRefresh == null ? const Duration(seconds: 2) : DateTime.now().difference(_lastRealtimeRefresh!);
+        final delay = elapsed < const Duration(seconds: 2) ? const Duration(seconds: 2) - elapsed : const Duration(milliseconds: 250);
+        _refreshTimer ??= Timer(delay, () {
           _refreshTimer = null;
           if (mounted) {
+            _lastRealtimeRefresh = DateTime.now();
             // Refresh the loaded range instead of collapsing it to page one.
             unawaited(_refreshVisible());
           }
@@ -74,6 +86,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   void dispose() {
     _refreshTimer?.cancel();
     _searchTimer?.cancel();
+    _rangeCancel?.cancel('Inbox disposed');
     realtimeSubscription.close();
     searchController.dispose();
     scrollController.dispose();
@@ -82,6 +95,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
 
   void resetInbox({bool scrollToTop = true}) {
     listGeneration++;
+    _rangeCancel?.cancel('Filter changed'); _rangeCancel = null;
+    _rowsRevision++;
     page = 1;
     extraConversations.clear();
     moreFailed = false;
@@ -100,6 +115,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     if (current == null || page >= current.totalPages) return;
     final generation = listGeneration;
     final nextPage = page + 1;
+    final token = CancelToken(); _rangeCancel = token;
     final expectedSearch = search;
     final expectedStatus = statusFilter;
     final expectedMode = modeFilter;
@@ -108,7 +124,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       final next = await ref.read(inboxRepositoryProvider).conversations(
         page: nextPage, search: expectedSearch,
         status: expectedStatus, mode: expectedMode, channel: filter.channel,
-        unreadOnly: filter.unreadOnly, tagId: filter.tagId, view: filter.view,
+        unreadOnly: filter.unreadOnly, tagId: filter.tagId, view: filter.view, cancelToken: token,
       );
       if (!mounted || generation != listGeneration || search != expectedSearch ||
           statusFilter != expectedStatus || modeFilter != expectedMode) {
@@ -125,6 +141,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       }
       setState(() {
         page = nextPage;
+        _rowsRevision++;
         final existingIds = {
           ...current.items.map((item) => item.id),
           ...extraConversations.map((item) => item.id),
@@ -151,6 +168,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     final filter = activeFilter;
     final loadedPages = page;
     final generation = ++listGeneration;
+    _rangeCancel?.cancel('Refreshing visible range');
+    final token = CancelToken(); _rangeCancel = token;
     setState(() {
       refreshingList = true;
       refreshError = null;
@@ -167,12 +186,13 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       for (var i = 2; i <= last; i++) {
         final next = await repo.conversations(page: i, search: filter.search,
           status: filter.status, mode: filter.mode, channel: filter.channel,
-          unreadOnly: filter.unreadOnly, tagId: filter.tagId, view: filter.view);
+          unreadOnly: filter.unreadOnly, tagId: filter.tagId, view: filter.view, cancelToken: token);
         if (!mounted || generation != listGeneration) return;
         refreshed.addAll(next.items.where((item) => seen.add(item.id)));
       }
       if (!mounted || generation != listGeneration) return;
       setState(() {
+        _rowsRevision++;
         extraConversations
           ..clear()
           ..addAll(refreshed);
@@ -189,7 +209,12 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       if (mounted && generation == listGeneration) {
         final again = refreshAgain;
         setState(() { refreshingList = false; refreshAgain = false; });
-        if (again) unawaited(_refreshVisible());
+        if (again) {
+          _refreshTimer ??= Timer(const Duration(seconds: 2), () {
+            _refreshTimer = null;
+            if (mounted) { _lastRealtimeRefresh = DateTime.now(); unawaited(_refreshVisible()); }
+          });
+        }
       }
     }
   }
@@ -384,7 +409,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       if (data != null) cache.saveList(filter, data);
     });
     if (result.asData != null) cache.saveList(filter, result.asData!.value);
-    final cached = cache.lists[filter];
+    final cached = cache.cachedList(filter);
     final visible = result.valueOrNull ?? cached;
     final counts = ref.watch(inboxUnreadCountsProvider).valueOrNull;
     final theme = Theme.of(context);
@@ -515,18 +540,23 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                 loading: () => const NotiqPageState.loading(),
                 error: (_, __) => NotiqPageState.error(title: 'Inbox could not be loaded', onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
                 data: (data) {
-                  final refreshedIds = data.items.map((item) => item.id).toSet();
+                  if (!identical(_sortedSource, data) || _sortedFilter != filter || _sortedRevision != _rowsRevision) {
+                    final refreshedIds = data.items.map((item) => item.id).toSet();
                   final combined = [
                     ...data.items,
                     ...extraConversations.where((item) => !refreshedIds.contains(item.id)),
                   ];
-                  final matches = combined.where((item) {
+                  _sortedRows = combined.where((item) {
                     if (unreadOnly && item.unreadCount == 0) return false;
                     if (channelFilter != null && item.channel != channelFilter) return false;
                     if (statusFilter != null && item.status != statusFilter) return false;
                     if (selectedTagId != null && !item.tags.any((tag) => tag.id == selectedTagId)) return false;
                     return true;
                   }).toList()..sort(compareInboxConversations);
+                    _sortedSource = data; _sortedFilter = filter; _sortedRevision = _rowsRevision;
+                    _sortedIndexes = {for (var i = 0; i < _sortedRows.length; i++) _sortedRows[i].id: i};
+                  }
+                  final matches = _sortedRows;
                   return RefreshIndicator(
                     onRefresh: () async {
                       ref.invalidate(inboxUnreadCountsProvider);
@@ -540,8 +570,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                       itemCount: matches.isEmpty && page >= data.totalPages ? 1 : matches.length + (page < data.totalPages ? 1 : 0),
                       findChildIndexCallback: (key) {
                         if (key is! ValueKey<int>) return null;
-                        final index = matches.indexWhere((item) => item.id == key.value);
-                        return index < 0 ? null : index;
+                        return _sortedIndexes[key.value];
                       },
                       itemBuilder: (context, index) {
                         if (matches.isEmpty && page >= data.totalPages) {

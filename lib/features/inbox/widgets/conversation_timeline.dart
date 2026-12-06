@@ -54,6 +54,22 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
   final _scroll = ScrollController();
   final _viewport = GlobalKey();
   final _rowKeys = <int, GlobalKey>{};
+  List<InboxMessage> _rows = const [];
+  Map<int, int> _indexes = const {};
+  bool _pruneQueued = false;
+
+  void _updateRows() {
+    _rows = widget.messages.reversed.toList(growable: false);
+    _indexes = {for (var i = 0; i < _rows.length; i++) _rows[i].id: i};
+  }
+  void _pruneDetachedKeys() {
+    if (_pruneQueued) return;
+    _pruneQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pruneQueued = false;
+      if (mounted) _rowKeys.removeWhere((_, key) => key.currentContext == null);
+    });
+  }
   bool _away = false;
   bool _requestingOlder = false;
   bool _adjusting = false;
@@ -69,6 +85,7 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
   @override
   void initState() {
     super.initState();
+    _updateRows();
     _scroll.addListener(_onScroll);
     _afterLayout();
   }
@@ -101,9 +118,11 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
   void didUpdateWidget(covariant ConversationTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
     final changedScope = oldWidget.searching != widget.searching;
+    final rowsChanged = !identical(oldWidget.messages, widget.messages);
+    if (rowsChanged) _updateRows();
     final jump = oldWidget.jumpRequest != widget.jumpRequest || changedScope;
     final latest = oldWidget.messages.isEmpty ? null : oldWidget.messages.last.id;
-    final added = latest == null || widget.searching || changedScope ? 0 :
+    final added = !rowsChanged || latest == null || widget.searching || changedScope ? 0 :
         widget.messages.where((m) => m.id > latest).length;
     final near = _nearLatest;
     final anchor = !jump && !near && !widget.searching && added > 0 ? _anchor() : null;
@@ -113,8 +132,7 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
       _newCount += added;
     }
     if (changedScope) _userScrolled = false;
-    final retainedIds = widget.messages.map((m) => m.id).toSet();
-    _rowKeys.removeWhere((id, _) => !retainedIds.contains(id));
+    if (rowsChanged) _rowKeys.removeWhere((id, key) => !_indexes.containsKey(id) && key.currentContext == null);
     _afterLayout(jump: jump || (near && added > 0), anchor: anchor);
   }
 
@@ -142,6 +160,7 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
 
   void _onScroll() {
     if (!mounted || _adjusting || !_scroll.hasClients) return;
+    _pruneDetachedKeys();
     final away = !_nearLatest;
     if (_away != away || (!away && _newCount > 0)) {
       setState(() {
@@ -187,8 +206,9 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final rows = widget.messages.reversed.toList(growable: false);
-    final indexes = {for (var i = 0; i < rows.length; i++) rows[i].id: i};
+    final rows = _rows;
+    final indexes = _indexes;
+    _pruneDetachedKeys();
     return ColoredBox(
       key: _viewport,
       color: colors.surfaceContainerLow,
@@ -203,6 +223,7 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
           },
           child: ListView.builder(
             controller: _scroll,
+            addAutomaticKeepAlives: false,
             reverse: true,
             padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
             itemCount: rows.length + (widget.hasMore ? 1 : 0),
