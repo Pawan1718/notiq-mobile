@@ -138,9 +138,31 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
         }
       });
     });
+    final contact = profile?.valueOrNull;
+    final phoneNumbers = <String>{};
+    final contactFields = [
+      (label: 'WhatsApp', value: contact?.whatsapp ?? '', icon: Icons.chat_outlined),
+      (label: 'Mobile', value: contact?.mobile ?? '', icon: Icons.phone_outlined),
+      (label: 'Contact number', value: conversation.phoneNumber, icon: Icons.phone_outlined),
+    ].where((field) {
+      final value = field.value.trim();
+      if (value.isEmpty) return false;
+      final digits = value.replaceAll(RegExp(r'[^0-9]'), '');
+      return phoneNumbers.add(digits.isEmpty ? value : digits);
+    }).toList();
+    Widget sectionCard(List<Widget> children) => Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Column(children: children),
+      ),
+    );
     final assignees = showAssignment ? ref.watch(inboxAssigneesProvider) : const AsyncData<List<InboxAssignee>>([]);
     final tags = showTags ? ref.watch(inboxTagsProvider) : const AsyncData<List<InboxTag>>([]);
-    return SafeArea(
+    return LayoutBuilder(builder: (context, constraints) {
+      final stackControls = constraints.maxWidth < 360 ||
+          MediaQuery.textScalerOf(context).scale(14) > 19;
+      return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
@@ -191,46 +213,66 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   title: Text(conversationDisplayName(conversation)),
                   subtitle: Text(InboxChannel.label(conversation.channel)),
                 ),
-              if (widget.fullPage && (conversation.phoneNumber.trim().isNotEmpty || profile != null))
-                sectionHeading('Contact information'),
-              if (conversation.phoneNumber.trim().isNotEmpty)
-                ListTile(contentPadding: EdgeInsets.zero, title: const Text('Contact'),
-                  subtitle: SelectableText(conversation.phoneNumber)),
-              if (!widget.fullPage && conversation.assignedUserName?.isNotEmpty == true)
-                ListTile(contentPadding: EdgeInsets.zero, title: const Text('Assigned agent'),
-                  subtitle: Text(conversation.assignedUserName!)),
-              if (profile != null) profile.when(
-                loading: () => const LinearProgressIndicator(),
-                error: (_, __) => TextButton(
-                  onPressed: () => ref.invalidate(contactDetailProvider(contactId!)),
-                  child: const Text('Retry customer profile')),
-                data: (item) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (item.email.isNotEmpty) ListTile(contentPadding: EdgeInsets.zero,
-                    title: const Text('Email'), subtitle: SelectableText(item.email)),
-                  if (item.mobile.isNotEmpty) ListTile(contentPadding: EdgeInsets.zero,
-                    title: const Text('Mobile'), subtitle: SelectableText(item.mobile)),
-                  if (item.whatsapp.isNotEmpty) ListTile(contentPadding: EdgeInsets.zero,
-                    title: const Text('WhatsApp'), subtitle: SelectableText(item.whatsapp)),
-                  ListTile(contentPadding: EdgeInsets.zero, title: const Text('Contact status'),
-                    subtitle: Text(item.active ? 'Active' : 'Inactive')),
-                  ListTile(contentPadding: EdgeInsets.zero, title: const Text('Channel consent settings'),
-                    subtitle: Text('WhatsApp: ${item.whatsappAllowed ? 'Allowed' : 'Not allowed'}\nSMS: ${item.smsAllowed ? 'Allowed' : 'Not allowed'}\nEmail: ${item.emailAllowed ? 'Allowed' : 'Not allowed'}')),
-                ]),
-              ),
-              if (widget.onOpenMedia != null || widget.onOpenTimeline != null)
+              if (widget.fullPage) sectionHeading('Contact information'),
+              sectionCard([
+                for (final field in contactFields)
+                  ListTile(contentPadding: EdgeInsets.zero,
+                    leading: Icon(field.icon),
+                    title: Text(field.label),
+                    subtitle: SelectableText(field.value.trim())),
+                if (contact?.email.trim().isNotEmpty == true)
+                  ListTile(contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.email_outlined),
+                    title: const Text('Email'),
+                    subtitle: SelectableText(contact!.email.trim())),
+                if (profile?.isLoading == true && contact == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: LinearProgressIndicator(),
+                  ),
+                if (profile?.hasError == true)
+                  ListTile(contentPadding: EdgeInsets.zero,
+                    title: const Text('Couldn’t load the contact profile'),
+                    subtitle: TextButton(
+                      onPressed: () => ref.invalidate(contactDetailProvider(contactId!)),
+                      child: const Text('Retry profile'),
+                    )),
+                if (contactFields.isEmpty && (contact?.email.trim().isEmpty ?? true) &&
+                    profile?.isLoading != true && profile?.hasError != true)
+                  const ListTile(contentPadding: EdgeInsets.zero,
+                    title: Text('No contact information available')),
+                if (contact != null) ...[
+                  ListTile(contentPadding: EdgeInsets.zero,
+                    title: const Text('Contact status'),
+                    subtitle: Text(contact.active ? 'Active' : 'Inactive')),
+                  ListTile(contentPadding: EdgeInsets.zero,
+                    title: const Text('Channel consent'),
+                    subtitle: Text([
+                      'WhatsApp: ${contact.whatsappAllowed ? 'Allowed' : 'Not allowed'}',
+                      'SMS: ${contact.smsAllowed ? 'Allowed' : 'Not allowed'}',
+                      'Email: ${contact.emailAllowed ? 'Allowed' : 'Not allowed'}',
+                    ].join('\n'))),
+                ],
+              ]),
+              if (widget.onOpenMedia != null || widget.onOpenTimeline != null) ...[
                 sectionHeading('Chat activity'),
-              if (widget.onOpenMedia != null)
-                ListTile(contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.perm_media_outlined),
-                  title: const Text('Media & documents'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: saving ? null : widget.onOpenMedia),
-              if (widget.onOpenTimeline != null)
-                ListTile(contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.history),
-                  title: const Text('Customer timeline'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: saving ? null : widget.onOpenTimeline),
+                sectionCard([
+                  if (widget.onOpenMedia != null)
+                    ListTile(contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.perm_media_outlined),
+                      title: const Text('Media & documents'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: saving ? null : widget.onOpenMedia),
+                  if (widget.onOpenMedia != null && widget.onOpenTimeline != null)
+                    const Divider(height: 1),
+                  if (widget.onOpenTimeline != null)
+                    ListTile(contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.history),
+                      title: const Text('Customer timeline'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: saving ? null : widget.onOpenTimeline),
+                ]),
+              ],
               const SizedBox(height: 12),
             ],
             if (widget.fullPage && (showAssignment || showMode))
@@ -239,14 +281,18 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             Text('Status', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             SegmentedButton<int>(
+              direction: stackControls ? Axis.vertical : Axis.horizontal,
               segments: const [
                 ButtonSegment(value: 1, label: Text('Open')),
                 ButtonSegment(value: 3, label: Text('Pending')),
                 ButtonSegment(value: 2, label: Text('Resolved')),
               ],
-              selected: {conversation.status},
-              onSelectionChanged: saving ? null : (values) => update(
-                () => repo.updateStatus(conversation.id, values.first, channel: conversation.channel)),
+              emptySelectionAllowed: true,
+              selected: {if (const [1, 2, 3].contains(conversation.status)) conversation.status},
+              onSelectionChanged: saving ? null : (values) {
+                if (values.isEmpty || values.first == conversation.status) return;
+                update(() => repo.updateStatus(conversation.id, values.first, channel: conversation.channel));
+              },
             ),
             const SizedBox(height: 22),
             ],
@@ -255,13 +301,15 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                 style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             SegmentedButton<int>(
+              direction: stackControls ? Axis.vertical : Axis.horizontal,
               segments: [
                 ButtonSegment(value: 1, label: const Text('AI'), enabled: owner || conversation.mode == 1),
                 const ButtonSegment(value: 2, label: Text('Human')),
               ],
-              selected: {conversation.mode},
+              emptySelectionAllowed: true,
+              selected: {if (const [1, 2].contains(conversation.mode)) conversation.mode},
               onSelectionChanged: saving ? null : (values) {
-                if (values.first == conversation.mode || (values.first == 1 && !owner)) return;
+                if (values.isEmpty || values.first == conversation.mode || (values.first == 1 && !owner)) return;
                 update(() => repo.updateMode(conversation.id, values.first,
                   channel: conversation.channel, current: conversation));
               },
@@ -293,8 +341,10 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                     child: Text(agent.name, overflow: TextOverflow.ellipsis),
                   )),
                 ],
-                onChanged: saving ? null : (id) => update(
-                  () => repo.updateAssignment(conversation.id, id == -1 ? null : id, channel: conversation.channel)),
+                onChanged: saving ? null : (id) {
+                  if (id == null || id == (conversation.assignedUserId ?? -1)) return;
+                  update(() => repo.updateAssignment(conversation.id, id == -1 ? null : id, channel: conversation.channel));
+                },
               ),
             ),
             const SizedBox(height: 22),
@@ -372,6 +422,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
           ],
         ),
       ),
-    );
+      );
+    });
   }
 }
