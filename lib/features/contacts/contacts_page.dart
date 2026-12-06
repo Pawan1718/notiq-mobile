@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import '../../core/widgets/notiq_page_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'contact_models.dart';
@@ -132,6 +133,11 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     final colors = theme.colorScheme;
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back to inbox',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => context.go('/inbox'),
+        ),
         title: const Text('Contacts'),
         actions: [
           PopupMenuButton<String>(
