@@ -70,7 +70,6 @@ class ConversationTile extends StatelessWidget {
     final name = conversationDisplayName(item);
     final media = previewMediaIcon(item.preview);
     final time = formatConversationTime(item.lastMessageAtUtc);
-    final status = item.status == 2 ? 'Resolved' : item.status == 3 ? 'Pending' : null;
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final compact = MediaQuery.sizeOf(context).width < 340 || textScale > 1.35;
     return MergeSemantics(child: InkWell(
@@ -103,11 +102,7 @@ class ConversationTile extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: unread ? colors.onSurface : colors.onSurfaceVariant))),
             ]),
-            if (status != null || item.slaOverdue)
-              Text([if (status != null) status, if (item.slaOverdue) 'Overdue'].join(' · '),
-                maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: item.slaOverdue ? colors.error : colors.onSurfaceVariant)),
+
           ])),
           const SizedBox(width: 8),
           ConstrainedBox(
