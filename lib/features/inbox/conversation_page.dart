@@ -419,7 +419,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   Future<void> openCustomerTimeline() async {
     InboxPlaybackCoordinator.stop();
     await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => InboxContactTimeline(conversationId: widget.conversationId),
+      builder: (_) => InboxContactTimeline(
+        conversationId: widget.conversationId,
+        customerName: currentConversation == null
+            ? widget.title : conversationDisplayName(currentConversation!),
+        currentAgentName: ref.read(accountProfileProvider).valueOrNull?.name,
+      ),
     ));
   }
 

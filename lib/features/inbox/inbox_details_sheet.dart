@@ -352,7 +352,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   if (widget.onOpenTimeline != null)
                     ListTile(contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.history),
-                      title: const Text('Customer timeline'),
+                      title: const Text('Customer journey'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: saving ? null : widget.onOpenTimeline),
                 ]),
