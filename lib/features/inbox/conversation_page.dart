@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart' as speech;
 import '../../core/widgets/notiq_page_state.dart';
+import '../../core/api/api_response.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 import 'inbox_sync_state.dart';
 import 'inbox_repository.dart';
@@ -68,6 +69,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   bool _initialUnreadKnown = false;
   bool _initialUnreadIncomplete = false;
   String? _lastReadAttempt;
+  String? _retriedReadKey;
+  Timer? _readRetryTimer;
   bool _historyRefreshing = false, _historyRefreshAgain = false, _snapshotRequested = false;
   bool _remoteTyping = false, _botTyping = false;
   Timer? _remoteTypingTimer, _botTypingTimer, _typingIdle;
@@ -151,7 +154,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     _snapshotRequested = false;
     _historyRefreshing = true;
     try {
-      await ref.refresh(inboxHistoryProvider(widget.conversationId).future);
+      ref.invalidate(inboxHistoryProvider(widget.conversationId));
+      await ref.read(inboxHistoryProvider(widget.conversationId).future);
       if (!mounted || !_foreground) return;
       final item = currentConversation;
       if (snapshot && item != null) {
@@ -247,6 +251,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     InboxPlaybackCoordinator.stop();
     controller.removeListener(_saveDraft);
     _historyRefreshTimer?.cancel();
+    _readRetryTimer?.cancel();
     dictationGeneration++;
     recognizer.cancel();
     realtimeSubscription.close();
@@ -342,8 +347,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     final latestId = _previousLatest?.items.lastOrNull?.id;
     final key = '${item.unreadCount}:${item.lastMessageAtUtc}:$latestId';
     if (_lastReadAttempt == key) return;
+    _readRetryTimer?.cancel();
     _lastReadAttempt = key;
-    unawaited(markRead(quiet: true));
+    unawaited(markRead(quiet: true, readKey: key));
   }
 
   bool get _canReplyAsCurrentUser => currentConversation?.canReplyAs(ref.read(accountProfileProvider).valueOrNull?.userId) == true;
@@ -703,14 +709,30 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       ref.invalidate(inboxHistoryProvider(widget.conversationId));
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
-    } catch (_) {
-      if (mounted) setState(() { _replyUnconfirmed = true; error = 'Reply not confirmed. Check messages before trying again.'; });
+    } catch (failure) {
+      final rejection = failure is ApiFailure ? switch (failure.statusCode) {
+        400 || 422 => 'Reply rejected. Check your message and attachment, then try again.',
+        401 || 403 => 'Your account cannot send this reply. Check your access.',
+        404 => 'This conversation is unavailable.',
+        409 => 'The conversation changed. Refresh it before trying again.',
+        429 => 'Too many replies. Wait a moment and try again.',
+        _ => failure.serverRejected ? 'Reply rejected. Check the conversation and your message.' : null,
+      } : null;
+      if (rejection != null) {
+        _sessionCache.unconfirmed.remove(widget.conversationId);
+        if (mounted) setState(() => error = rejection);
+      } else if (mounted) {
+        setState(() {
+          _replyUnconfirmed = true;
+          error = 'Reply not confirmed. Check messages before trying again.';
+        });
+      }
     } finally {
       if (mounted) setState(() => sending = false);
     }
   }
 
-  Future<void> markRead({bool quiet = false}) async {
+  Future<void> markRead({bool quiet = false, String? readKey}) async {
     if (markingRead) return;
     setState(() { markingRead = true; error = null; });
     try {
@@ -724,8 +746,20 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
           const SnackBar(content: Text('Marked as read')),
         );
       }
-    } catch (_) {
-      if (mounted) setState(() => error = 'Could not mark as read.');
+    } catch (failure) {
+      if (!mounted) return;
+      final status = failure is ApiFailure ? failure.statusCode : null;
+      final canRetry = status == null || status == 408 || status == 429 || status >= 500;
+      if (readKey != null && _retriedReadKey != readKey && canRetry) {
+        _retriedReadKey = readKey;
+        _readRetryTimer = Timer(const Duration(seconds: 2), () {
+          if (!mounted || _lastReadAttempt != readKey) return;
+          // Rebuild so the timeline rechecks whether the latest message is visible.
+          setState(() => _lastReadAttempt = null);
+        });
+      } else {
+        setState(() => error = 'Could not mark as read.');
+      }
     } finally {
       if (mounted) setState(() => markingRead = false);
     }
@@ -841,7 +875,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
             actions: [TextButton(onPressed: _checkingReply ? null : () async {
               setState(() => _checkingReply = true);
               try {
-                await ref.refresh(inboxHistoryProvider(widget.conversationId).future);
+                ref.invalidate(inboxHistoryProvider(widget.conversationId));
+                await ref.read(inboxHistoryProvider(widget.conversationId).future);
                 if (!mounted) return;
                 setState(() { messageSearchOpen = false; messageSearch = ''; messageSearchController.clear(); _jumpToLatest++; });
                 final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(

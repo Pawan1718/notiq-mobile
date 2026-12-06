@@ -18,18 +18,27 @@ class ChannelBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final dark = colors.brightness == Brightness.dark;
     final asset = channelBadgeAsset(channel);
+    final background = dark
+        ? colors.surfaceContainerHighest
+        : asset != null ? Colors.white : colors.surface;
+    final borderWidth = dark ? 1.25 : 2.0;
+    final inset = borderWidth + 1;
     final fallback = Icon(channel == InboxChannel.website ? Icons.language : Icons.chat_outlined,
-      color: colors.primary, size: size - 6);
+      color: dark ? colors.onSurface : colors.primary, size: size - 2 * inset);
     return Semantics(
       label: InboxChannel.label(channel),
       image: true,
       child: ExcludeSemantics(child: Container(
         width: size, height: size,
         decoration: BoxDecoration(
-          color: asset != null ? Colors.white : colors.surface,
+          color: background,
           shape: BoxShape.circle,
-          border: Border.all(color: colors.surface, width: 2),
+          border: Border.all(
+            color: dark ? colors.onSurface.withValues(alpha: .65) : colors.surface,
+            width: borderWidth,
+          ),
         ),
         padding: const EdgeInsets.all(1),
         child: asset == null ? fallback : SvgPicture.asset(asset,

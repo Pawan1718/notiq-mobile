@@ -370,14 +370,6 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   @override
   Widget build(BuildContext context) {
     final availability = ref.watch(inboxChannelAvailabilityProvider);
-    final channels = availability.valueOrNull?.channels ?? const <int>[];
-    ref.listen(inboxChannelAvailabilityProvider, (_, next) {
-      final confirmed = next.asData?.value;
-      if (confirmed == null || channelFilter == null) return;
-      if (confirmed.channels.length <= 1 || !confirmed.channels.contains(channelFilter)) {
-        setState(() { channelFilter = null; resetInbox(); });
-      }
-    });
     final filter = activeFilter;
     final result = ref.watch(inboxFilteredProvider(filter));
     final cache = ref.watch(inboxSessionCacheProvider);
@@ -389,6 +381,14 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     final cached = cache.cachedList(filter);
     final visible = result.valueOrNull ?? cached;
     final counts = ref.watch(inboxUnreadCountsProvider).valueOrNull;
+    final knownChannels = {
+      ...?availability.valueOrNull?.channels,
+      for (final item in visible?.items ?? const <InboxConversation>[]) item.channel,
+      for (final entry in counts?.entries ?? const <MapEntry<int, int>>[])
+        if (entry.value > 0) entry.key,
+      if (channelFilter case final int selected) selected,
+    };
+    final channels = InboxChannel.supported.where(knownChannels.contains).toList();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
@@ -422,7 +422,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
           ),
         ],
       ),
-      floatingActionButton: !searchOpen && channels.contains(InboxChannel.whatsapp)
+      floatingActionButton: !searchOpen && availability.valueOrNull?.canStartWhatsAppChat == true
           ? FloatingActionButton.small(
               tooltip: 'New WhatsApp chat',
               onPressed: _newChat,
@@ -463,7 +463,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                   ),
                 ),
               ),
-            if (availability.isLoading && availability.valueOrNull == null)
+            if (availability.isLoading && channels.isEmpty)
               const InboxChannelFilterSkeleton()
             else InboxChannelFilterBar(
               channels: channels,

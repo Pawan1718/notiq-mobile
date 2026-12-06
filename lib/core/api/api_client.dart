@@ -76,7 +76,9 @@ class ApiClient {
       if ((response.statusCode ?? 500) >= 400 || !result.success) {
         throw ApiFailure(
             result.message.isNotEmpty ? result.message : 'Request failed.',
-            statusCode: response.statusCode);
+            statusCode: response.statusCode,
+            serverRejected: body['success'] == false &&
+                (response.statusCode ?? 500) < 300);
       }
       return result;
     } on DioException catch (_) {

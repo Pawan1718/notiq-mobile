@@ -43,7 +43,7 @@ class InboxChannelFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (channels.length <= 1) return const SizedBox.shrink();
+    if (channels.isEmpty) return const SizedBox.shrink();
     return _FilterRow(children: [
       for (final channel in <int?>[null, ...channels])
         Builder(builder: (context) {

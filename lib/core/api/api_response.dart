@@ -26,9 +26,10 @@ class ApiResponse<T> {
 }
 
 class ApiFailure implements Exception {
-  const ApiFailure(this.message, {this.statusCode});
+  const ApiFailure(this.message, {this.statusCode, this.serverRejected = false});
   final String message;
   final int? statusCode;
+  final bool serverRejected;
   @override
   String toString() => message;
 }

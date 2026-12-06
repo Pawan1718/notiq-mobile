@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notiq_mobile/core/theme/notiq_theme.dart';
-import 'package:notiq_mobile/core/router/notiq_bottom_navigation.dart';
 import 'package:notiq_mobile/features/inbox/widgets/message_composer.dart';
-import 'package:notiq_mobile/features/inbox/widgets/conversation_tile.dart';
-import 'package:notiq_mobile/features/inbox/inbox_models.dart';
 
 double contrast(Color a, Color b) {
   final l1 = a.computeLuminance(), l2 = b.computeLuminance();

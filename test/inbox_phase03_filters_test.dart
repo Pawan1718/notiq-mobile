@@ -20,13 +20,14 @@ void main() {
     expect(canInspectWebsiteWidgets(2), isTrue);
     expect(canInspectWebsiteWidgets(3), isFalse);
   });
-  testWidgets('single channel hides row; multiple channels show server counts', (tester) async {
+  testWidgets('single and multiple channels show filters and server counts', (tester) async {
     Widget page(List<int> channels) => MaterialApp(home: Scaffold(
       body: InboxChannelFilterBar(channels: channels, counts: const {4: 7, 6: 2},
         selected: null, onSelected: (_) {}),
     ));
     await tester.pumpWidget(page([4]));
-    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(find.text('WhatsApp · 7'), findsOneWidget);
     await tester.pumpWidget(page([4, 6]));
     expect(find.text('WhatsApp · 7'), findsOneWidget);
     expect(find.text('Instagram · 2'), findsOneWidget);

@@ -2,11 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import '../../core/auth/auth_controller.dart';
 import 'inbox_models.dart';
+import 'inbox_repository.dart';
 
 class InboxChannelAvailability {
-  const InboxChannelAvailability(this.channels, {this.incomplete = false});
+  const InboxChannelAvailability(this.channels, {this.incomplete = false, this.canStartWhatsAppChat = false});
   final List<int> channels;
   final bool incomplete;
+  final bool canStartWhatsAppChat;
 }
 
 bool isInboxOwner(Object? role) =>
@@ -19,13 +21,30 @@ bool hasConnectedWhatsApp(List<Map<String, dynamic>> providers) =>
         p['isEnabled'] == true && p['isConfigured'] == true);
 
 /// Session-scoped; independent of realtime unread refresh. Explicit refresh
-/// rechecks connections. Never infer a connection from old messages or counts.
+/// rechecks connections and conversation access through the authorized inbox.
 final inboxChannelAvailabilityProvider =
     FutureProvider.autoDispose<InboxChannelAvailability>((ref) async {
   final api = ref.watch(apiClientProvider);
+  final repository = ref.watch(inboxRepositoryProvider);
   final account = await ref.watch(accountProfileProvider.future);
   if (account == null) return const InboxChannelAvailability([]);
-  return InboxChannelDiscovery(api).load(account.role);
+  final discovered = await InboxChannelDiscovery(api).load(account.role);
+  final channels = discovered.channels.toSet();
+  var incomplete = discovered.incomplete;
+  await Future.wait(InboxChannel.supported.where((channel) => !channels.contains(channel))
+      .toList().map((channel) async {
+    try {
+      final page = await repository.conversations(channel: channel);
+      if (page.items.any((item) => item.channel == channel)) channels.add(channel);
+    } catch (_) {
+      incomplete = true;
+    }
+  }));
+  return InboxChannelAvailability(
+    InboxChannel.supported.where(channels.contains).toList(),
+    incomplete: incomplete,
+    canStartWhatsAppChat: discovered.channels.contains(InboxChannel.whatsapp),
+  );
 });
 
 class InboxChannelDiscovery {

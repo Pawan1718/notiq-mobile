@@ -257,7 +257,7 @@ class _NewChatPageState extends ConsumerState<NewChatPage> {
               onChanged: editable && contactReady ? (value) => setState(() => consent = value == true) : null,
               title: const Text('I confirm this recipient opted in to receive this message.')),
             FilledButton.icon(
-              onPressed: editable && senderReady && sender != null && detail != null && contactReady && selected != null && consent
+              onPressed: editable && senderReady && detail != null && contactReady && selected != null && consent
                   ? () => send(selected, sender, detail) : null,
               icon: const Icon(Icons.send_outlined), label: const Text('Review and queue')),
             TextButton(onPressed: editable ? openWeb : null, child: const Text('Advanced templates in Notiq Web')),
