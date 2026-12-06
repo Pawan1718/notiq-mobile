@@ -19,6 +19,23 @@ class InboxSessionCache {
   final drafts = <int, String>{};
   final unconfirmed = <int>{};
   bool _closed = false;
+  // One unconfirmed template queue request per authenticated session.
+  ({int contactId, DateTime startedAt})? templateAttempt;
+  bool templateRequestInFlight = false;
+  bool beginTemplateAttempt(int contactId) {
+    if (_closed || templateAttempt != null || templateRequestInFlight) return false;
+    templateAttempt = (contactId: contactId, startedAt: DateTime.now().toUtc());
+    templateRequestInFlight = true;
+    return true;
+  }
+  void finishTemplateAttempt({required bool confirmed}) {
+    if (_closed) return;
+    templateRequestInFlight = false;
+    if (confirmed) templateAttempt = null;
+  }
+  void acknowledgeTemplateAttempt() {
+    if (!_closed && !templateRequestInFlight) templateAttempt = null;
+  }
 
   void saveList(InboxFilter key, InboxPageResult value) {
     if (_closed) return;
@@ -42,6 +59,8 @@ class InboxSessionCache {
     histories.clear();
     drafts.clear();
     unconfirmed.clear();
+    templateAttempt = null;
+    templateRequestInFlight = false;
   }
 }
 

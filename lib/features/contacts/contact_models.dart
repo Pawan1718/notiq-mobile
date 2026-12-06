@@ -5,13 +5,14 @@ class ContactItem {
       required this.mobile,
       required this.whatsapp,
       required this.email,
-      required this.active});
+      required this.active, this.whatsappAvailable = false, this.whatsappAllowed = false});
   final int id;
   final String name;
   final String mobile;
   final String whatsapp;
   final String email;
   final bool active;
+  final bool whatsappAvailable, whatsappAllowed;
   factory ContactItem.fromJson(Object? raw) {
     final json = Map<String, dynamic>.from(raw as Map);
     return ContactItem(
@@ -20,7 +21,9 @@ class ContactItem {
         mobile: json['mobileNumber']?.toString() ?? '',
         whatsapp: json['whatsAppNumber']?.toString() ?? '',
         email: json['email']?.toString() ?? '',
-        active: json['isActive'] == true);
+        active: json['isActive'] == true,
+        whatsappAvailable: json['isWhatsAppAvailable'] == true,
+        whatsappAllowed: json['isWhatsAppAllowed'] == true);
   }
 }
 

@@ -3,8 +3,6 @@ import 'inbox_sync_state.dart';
 import 'inbox_channel_availability.dart';
 import 'widgets/inbox_filter_bar.dart';
 import 'widgets/conversation_tile.dart';
-import '../../core/api/api_config.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/notiq_page_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +10,7 @@ import 'inbox_repository.dart';
 import 'inbox_models.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 import 'conversation_page.dart';
+import 'new_chat_page.dart';
 
 export 'conversation_page.dart';
 
@@ -249,27 +248,14 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     if (mounted && action != null) await _rowAction(item, action);
   }
 
-  Future<void> _newChatOnWeb() async {
-    // Quick Send is the existing approved-template/recipient validation flow.
-    // Do not hand off any access token, recipient, or draft in the URL.
-    final uri = Uri.parse(ApiConfig.baseUrl).resolve('/send');
-    final open = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('New WhatsApp chat'),
-        content: const Text('Open Notiq Web to select a recipient and send a permitted message or approved template. You may need to sign in.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Open Web')),
-        ],
-      ),
+  Future<void> _newChat() async {
+    final queued = await Navigator.of(context, rootNavigator: true).push<bool>(
+      MaterialPageRoute(builder: (_) => const NewChatPage()),
     );
-    if (!mounted || open != true) return;
-    try {
-      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
-    } catch (_) { /* Show the same safe error for an unavailable browser. */ }
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Could not open Notiq Web.')));
+    if (mounted && queued == true) {
+      ref.invalidate(inboxUnreadCountsProvider);
+      await _refreshVisible();
+    }
   }
 
   void _applySearch(String value) {
@@ -433,8 +419,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       ),
       floatingActionButton: !searchOpen && channels.contains(InboxChannel.whatsapp)
           ? FloatingActionButton.small(
-              tooltip: 'New WhatsApp chat on Web',
-              onPressed: _newChatOnWeb,
+              tooltip: 'New WhatsApp chat',
+              onPressed: _newChat,
               child: const Icon(Icons.add_comment_outlined),
             ) : null,
       body: SafeArea(

@@ -24,7 +24,7 @@ class InboxConversation {
       required this.contactName,
       required this.phoneNumber,
       required this.preview,
-      required this.unreadCount, required this.status, required this.mode, required this.assignedUserId, required this.assignedUserName, required this.tags, required this.lastMessageAtUtc, this.isPinned = false, this.slaOverdue = false});
+      required this.unreadCount, required this.status, required this.mode, required this.assignedUserId, required this.assignedUserName, required this.tags, required this.lastMessageAtUtc, this.isPinned = false, this.slaOverdue = false, this.contactId, this.providerSettingId});
   final int id;
   final int channel;
   final String contactName;
@@ -41,9 +41,10 @@ class InboxConversation {
   final List<InboxTag> tags;
   final DateTime? lastMessageAtUtc;
   final bool isPinned, slaOverdue;
+  final int? contactId, providerSettingId;
   bool get canPin => canCollaborate;
 
-  InboxConversation withMode(int value) => InboxConversation(id: id, channel: channel, contactName: contactName, phoneNumber: phoneNumber, preview: preview, unreadCount: unreadCount, status: status, mode: value, assignedUserId: assignedUserId, assignedUserName: assignedUserName, tags: tags, lastMessageAtUtc: lastMessageAtUtc, isPinned: isPinned, slaOverdue: slaOverdue);
+  InboxConversation withMode(int value) => InboxConversation(id: id, channel: channel, contactName: contactName, phoneNumber: phoneNumber, preview: preview, unreadCount: unreadCount, status: status, mode: value, assignedUserId: assignedUserId, assignedUserName: assignedUserName, tags: tags, lastMessageAtUtc: lastMessageAtUtc, isPinned: isPinned, slaOverdue: slaOverdue, contactId: contactId, providerSettingId: providerSettingId);
 
   factory InboxConversation.fromJson(Object? data) {
     if (data is! Map<String, dynamic>) {
@@ -64,6 +65,8 @@ class InboxConversation {
       lastMessageAtUtc: DateTime.tryParse(data['lastMessageAtUtc']?.toString() ?? ''),
       isPinned: data['isPinned'] == true,
       slaOverdue: data['slaOverdue'] == true,
+      contactId: int.tryParse('${data['contactId']}'),
+      providerSettingId: int.tryParse('${data['providerSettingId']}'),
     );
   }
 }
@@ -257,6 +260,8 @@ InboxConversation? applyInboxConversationUpdate(InboxConversation old, Map<Strin
       lastMessageAtUtc: DateTime.tryParse('${p['lastmessageatutc']}') ?? old.lastMessageAtUtc,
       isPinned: p['ispinned'] is bool ? p['ispinned'] as bool : old.isPinned,
       slaOverdue: p['slaoverdue'] is bool ? p['slaoverdue'] as bool : old.slaOverdue,
+      contactId: int.tryParse('${p['contactid']}') ?? old.contactId,
+      providerSettingId: old.providerSettingId,
     );
   } catch (_) { return null; }
 }

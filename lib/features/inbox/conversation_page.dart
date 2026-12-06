@@ -14,6 +14,8 @@ import 'inbox_media_view.dart';
 import 'widgets/conversation_tile.dart';
 import 'widgets/conversation_header.dart';
 import 'widgets/conversation_timeline.dart';
+import 'widgets/message_composer.dart';
+import 'new_chat_page.dart';
 
 class ConversationPage extends ConsumerStatefulWidget {
   const ConversationPage({
@@ -399,8 +401,48 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     }
   }
 
+  bool get _hasTemplateContext {
+    final item = currentConversation;
+    return item != null && item.channel == InboxChannel.whatsapp &&
+        (item.contactId ?? 0) > 0 && (item.providerSettingId ?? 0) > 0;
+  }
+
+  bool get _windowKnownOpen {
+    if (channel != InboxChannel.whatsapp) return true;
+    final state = ref.read(inboxHistoryProvider(widget.conversationId));
+    if (state.asData == null || state.isLoading || state.hasError) return false;
+    DateTime? lastInbound;
+    for (final message in [...olderMessages, ...state.asData!.value.items]) {
+      if (!const ['1', 'inbound'].contains(message.direction.toString().toLowerCase())) continue;
+      final time = message.createdAt;
+      if (time != null && (lastInbound == null || time.isAfter(lastInbound))) lastInbound = time;
+    }
+    final now = DateTime.now();
+    return lastInbound != null && !lastInbound.isAfter(now) &&
+        now.difference(lastInbound) < const Duration(hours: 24);
+  }
+
+  Future<void> openApprovedTemplate() async {
+    final item = currentConversation;
+    if (item == null || !_hasTemplateContext || sending || uploading ||
+        dictating || startingDictation || _replyUnconfirmed) return;
+    final queued = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => NewChatPage(conversation: item)),
+    );
+    if (mounted && queued == true) {
+      setState(() => _jumpToLatest++);
+      ref.invalidate(inboxHistoryProvider(widget.conversationId));
+      ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
+    }
+  }
+
   Future<void> sendReply() async {
     final body = controller.text.trim();
+    if (!_windowKnownOpen) {
+      setState(() => error = 'WhatsApp reply window is closed or unverified. Use an approved template.');
+      return;
+    }
     if ((body.isEmpty && attachment == null) || sending || uploading || dictating || startingDictation || currentConversation?.canReply != true) return;
     if (channel == InboxChannel.whatsapp) {
       final validation = InboxMediaRules.validateBody(body, attachment?.mime);
@@ -620,63 +662,23 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             },
           )),
           if (uploading) const LinearProgressIndicator(),
-          if (attachment != null)
-            ListTile(
-              leading: const Icon(Icons.attach_file),
-              title: Text(attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text('${(attachment!.size / InboxMediaRules.mb).toStringAsFixed(2)} MB · Ready to send'),
-              trailing: IconButton(
-                tooltip: 'Remove attachment',
-                onPressed: sending || uploading ? null : () => setState(() => attachment = null),
-                icon: const Icon(Icons.close),
-              ),
-            ),
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              border: Border(top: BorderSide(color: theme.dividerColor)),
-            ),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Row(children: [
-              if (channel == InboxChannel.whatsapp) IconButton(
-                tooltip: 'Attach file',
-                onPressed: sending || uploading || currentConversation?.canReply != true ? null : openAttachmentMenu,
-                icon: const Icon(Icons.attach_file_rounded),
-              ),
-              IconButton(
-                tooltip: 'Quick replies',
-                onPressed: sending || currentConversation?.canReply != true ? null : insertQuickReply,
-                icon: const Icon(Icons.bolt_outlined),
-              ),
-              const Spacer(),
-              IconButton(tooltip: dictating ? 'Stop voice typing' : 'Start voice typing', onPressed: sending || startingDictation || currentConversation?.canReply != true ? null : toggleDictation, icon: Icon(dictating ? Icons.mic : Icons.mic_none, color: dictating ? colors.error : null)),
-              ]),
-              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Expanded(child: TextField(
-                controller: controller,
-                enabled: !sending && currentConversation?.canReply == true,
-                minLines: 1,
-                maxLines: 4,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  hintText: currentConversation?.canReply == true
-                      ? 'Write a reply...' : 'Switch to Human mode to reply',
-                  isDense: true,
-
-                ),
-              )),
-              const SizedBox(width: 8),
-              IconButton.filled(
-                tooltip: 'Send reply',
-                onPressed: _replyUnconfirmed || sending || uploading || dictating || startingDictation || currentConversation?.canReply != true ? null : sendReply,
-                icon: sending
-                    ? SizedBox(width: 18, height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2,
-                            color: colors.onPrimary))
-                    : const Icon(Icons.send_rounded),
-              ),
-            ]),]),
+          MessageComposer(
+            controller: controller,
+            enabled: currentConversation?.canReply == true && _windowKnownOpen,
+            busy: sending || uploading || updatingConversation,
+            sending: sending,
+            blocked: _replyUnconfirmed,
+            dictating: dictating,
+            startingDictation: startingDictation,
+            hint: currentConversation?.canReply != true ? 'Switch to Human mode' :
+                !_windowKnownOpen ? 'Use an approved template' : 'Message',
+            attachment: attachment,
+            onRemoveAttachment: () => setState(() => attachment = null),
+            onSend: sendReply,
+            onAttachment: channel == InboxChannel.whatsapp ? openAttachmentMenu : null,
+            onQuickReplies: channel == InboxChannel.whatsapp ? insertQuickReply : null,
+            onTemplate: _hasTemplateContext ? openApprovedTemplate : null,
+            onDictation: toggleDictation,
           ),
         ]),
       ),
