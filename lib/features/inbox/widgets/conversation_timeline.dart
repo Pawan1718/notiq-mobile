@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../inbox_models.dart';
 import 'inbox_message_bubble.dart';
+import 'inbox_skeleton.dart';
 
 /// The API supplies a count, not an exact last-read message ID. Only use
 /// identifiable inbound messages; do not guess when older history is missing.
@@ -233,10 +234,11 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
                 return Column(mainAxisSize: MainAxisSize.min, children: [
                   if (widget.unreadBoundaryIncomplete && !widget.searching)
                     const _TimelineLabel('Unread boundary not available in loaded history'),
-                  TextButton(
-                    onPressed: widget.loadingOlder ? null : _loadOlder,
-                    child: Text(widget.loadingOlder ? 'Loading older messages…' :
-                        widget.historyError ?? (widget.historyGap ? 'Load missing history' : 'Load older messages')),
+                  if (widget.loadingOlder)
+                    const Semantics(label: 'Loading older messages', child: MessageBubbleSkeleton(long: true))
+                  else TextButton(
+                    onPressed: _loadOlder,
+                    child: Text(widget.historyError ?? (widget.historyGap ? 'Load missing history' : 'Load older messages')),
                   ),
                 ]);
               }

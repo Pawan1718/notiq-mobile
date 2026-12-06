@@ -4,6 +4,7 @@ import 'inbox_sync_state.dart';
 import 'inbox_channel_availability.dart';
 import 'widgets/inbox_filter_bar.dart';
 import 'widgets/conversation_tile.dart';
+import 'widgets/inbox_skeleton.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/notiq_page_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -482,7 +483,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             const Divider(height: 1),
             Expanded(
               child: (visible == null ? result : AsyncData(visible)).when(
-                loading: () => const NotiqPageState.loading(),
+                loading: () => const InboxListSkeleton(),
                 error: (_, __) => NotiqPageState.error(title: 'Inbox could not be loaded', onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
                 data: (data) {
                   if (!identical(_sortedSource, data) || _sortedFilter != filter || _sortedRevision != _rowsRevision) {
@@ -540,7 +541,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                               onPressed: () { setState(() => moreFailed = false); _loadMore(); },
                               child: Text(paginationError ?? 'Retry loading conversations'),
                             ) : loadingMore || refreshingList
-                              ? const CircularProgressIndicator()
+                              ? const Semantics(label: 'Loading more conversations', child: InboxRowSkeleton())
                               : TextButton(
                                   onPressed: _loadMore,
                                   child: const Text('Load more conversations'),

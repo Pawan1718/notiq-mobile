@@ -16,6 +16,7 @@ import 'inbox_inline_player.dart';
 import 'widgets/conversation_tile.dart';
 import 'widgets/conversation_header.dart';
 import 'widgets/conversation_timeline.dart';
+import 'widgets/inbox_skeleton.dart';
 import 'widgets/message_composer.dart';
 import 'widgets/inbox_contact_timeline.dart';
 import '../../core/auth/auth_controller.dart';
@@ -882,7 +883,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               )],
             ),
           Expanded(child: (visible == null ? messages : AsyncData(visible)).when(
-            loading: () => const NotiqPageState.loading(),
+            loading: () => const ConversationSkeleton(),
             error: (_, __) => NotiqPageState.error(title: 'Messages could not be loaded', onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
             data: (latest) {
               final query = messageSearchOpen ? messageSearch : '';
