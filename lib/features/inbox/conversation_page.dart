@@ -805,6 +805,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         : livePaused ? 'Live updates paused' : null;
     final theme = NotiqTheme.conversation(Theme.of(context));
     final colors = theme.colorScheme;
+    final darkTheme = theme.brightness == Brightness.dark;
+    final mintNoticeForeground = darkTheme ? const Color(0xFFE8D6B7) : const Color(0xFF5D4930);
     final page = Scaffold(
       appBar: AppBar(
         toolbarHeight: (56 + (MediaQuery.textScalerOf(context).scale(14) / 14 - 1).clamp(0.0, 1.0) * 24).toDouble(),
@@ -1009,7 +1011,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
-                color: colors.surface,
+                color: darkTheme ? const Color(0xFF302820) : const Color(0xFFFFF4DC),
                 border: Border(top: BorderSide(color: colors.outlineVariant)),
               ),
               child: Wrap(
@@ -1018,13 +1020,14 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                 spacing: 8,
                 children: [
                   Row(mainAxisSize: MainAxisSize.min, children: [
-                    const MintMark(size: 18),
+                    MintMark(size: 18, color: mintNoticeForeground),
                     const SizedBox(width: 8),
                     Flexible(child: Text('Mint is handling this chat',
-                      style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant))),
+                      style: theme.textTheme.bodySmall?.copyWith(color: mintNoticeForeground))),
                   ]),
                   if (!_assignedElsewhere && InboxChannel.supported.contains(channel))
                     TextButton(
+                      style: TextButton.styleFrom(foregroundColor: colors.onPrimaryContainer),
                       onPressed: sending || uploading || updatingConversation ||
                           dictating || startingDictation
                           ? null : () => openDetails(InboxDetailsSection.mode),
