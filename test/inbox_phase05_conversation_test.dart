@@ -22,7 +22,7 @@ void main() {
     final message = InboxMessage.fromJson({'id': 2, 'direction': 2, 'senderType': 'Bot',
       'content': 'Reply', 'quotedMessage': {'messageId': 1, 'preview': 'Question'}});
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: InboxMessageBubble(message: message))));
-    expect(find.text('AI Assistant'), findsOneWidget);
+    expect(find.text('Mint'), findsOneWidget);
     expect(find.text('Question'), findsOneWidget);
     expect(find.byIcon(Icons.done_all), findsNothing);
     expect(find.byIcon(Icons.done), findsNothing);

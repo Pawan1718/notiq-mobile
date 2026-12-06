@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../inbox_models.dart';
 import 'conversation_tile.dart';
 import 'channel_badge.dart';
+import 'mint_mark.dart';
 
 class ConversationHeader extends StatelessWidget {
   const ConversationHeader({super.key, required this.name, required this.channel,
@@ -14,8 +15,9 @@ class ConversationHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final modeIndicator = switch (mode) {
-      1 => (icon: Icons.smart_toy_outlined, label: 'AI mode'),
-      2 => (icon: Icons.person_outline_rounded, label: 'Human mode'),
+      1 => (icon: const MintMark(size: 14), label: 'Mint replies'),
+      2 => (icon: Icon(Icons.person_outline_rounded, size: 14,
+        color: theme.colorScheme.onSurfaceVariant), label: 'You reply'),
       _ => null,
     };
     final compact = MediaQuery.sizeOf(context).width < 340;
@@ -36,8 +38,7 @@ class ConversationHeader extends StatelessWidget {
               const SizedBox(width: 5),
               Tooltip(
                 message: modeIndicator.label,
-                child: Icon(modeIndicator.icon, size: 14,
-                  color: theme.colorScheme.onSurfaceVariant),
+                child: modeIndicator.icon,
               ),
             ],
           ]),

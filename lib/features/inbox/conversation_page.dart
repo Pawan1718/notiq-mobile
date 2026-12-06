@@ -20,6 +20,7 @@ import 'widgets/conversation_header.dart';
 import 'widgets/conversation_timeline.dart';
 import 'widgets/inbox_skeleton.dart';
 import 'widgets/message_composer.dart';
+import 'widgets/mint_mark.dart';
 import 'widgets/inbox_contact_timeline.dart';
 import '../../core/auth/auth_controller.dart';
 import 'new_chat_page.dart';
@@ -434,7 +435,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         context: context, isScrollControlled: true, showDragHandle: true,
         builder: (sheet) => SafeArea(child: FractionallySizedBox(
           heightFactor: .8, child: ListView(padding: const EdgeInsets.all(16), children: [
-            Text('AI assistance', style: Theme.of(sheet).textTheme.titleLarge),
+            Text('Ask Mint', style: Theme.of(sheet).textTheme.titleLarge),
             const Text('Review suggestions before sending. Nothing is sent automatically.'),
             for (final entry in [
               ('Summary', result.summary), ('Customer intent', result.intent),
@@ -456,7 +457,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       );
       if (!mounted || draft == null) return;
       if (!_canReplyAsCurrentUser || !_windowKnownOpen || _replyUnconfirmed) {
-        setState(() => error = 'Switch to Human mode, check assignment and messaging window before using a draft.');
+        setState(() => error = 'Select You in the reply picker, then check the assignment and messaging window.');
         return;
       }
       if (controller.text.trim().isNotEmpty) {
@@ -472,7 +473,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       controller.text = draft;
       controller.selection = TextSelection.collapsed(offset: draft.length);
     } catch (_) {
-      if (mounted) setState(() => error = 'AI assistance unavailable. Check workspace setup and permissions.');
+      if (mounted) setState(() => error = 'Mint is unavailable. Check workspace setup and permissions.');
     } finally {
       if (mounted) setState(() => updatingConversation = false);
     }
@@ -859,7 +860,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                     PopupMenuItem<String>(enabled: false, child: Text(syncStatus)),
                   if (conversation?.canAssist == true)
                     PopupMenuItem(value: 'assist', enabled: !updatingConversation && !sending && !uploading && !_replyUnconfirmed,
-                      child: const Text('AI assistance')),
+                      child: const Text('Ask Mint')),
                   if (conversation?.canPin == true)
                     PopupMenuItem(value: 'pin', enabled: canUpdate,
                       child: Text(conversation!.isPinned ? 'Unpin' : 'Pin')),
@@ -877,7 +878,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                 const PopupMenuItem(value: 'search', child: Text('Search conversation')),
                 if (conversation != null && supported)
                   PopupMenuItem(value: 'mode', enabled: canUpdate,
-                    child: const Text('AI / Human mode')),
+                    child: const Text('Who should reply?')),
                 if (conversation?.canCollaborate == true) ...[
                   PopupMenuItem(value: 'assignment', enabled: canUpdate,
                     child: const Text('Assign conversation')),
@@ -1001,7 +1002,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
           if (_remoteTyping || _botTyping)
             Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
               child: Align(alignment: Alignment.centerLeft,
-                child: Text(_botTyping ? 'AI assistant is typing…' : 'Agent is typing…',
+                child: Text(_botTyping ? 'Mint is typing…' : 'Agent is typing…',
                   style: theme.textTheme.labelSmall))),
           if (currentConversation?.mode == 1)
             Container(
@@ -1017,9 +1018,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                 spacing: 8,
                 children: [
                   Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.smart_toy_outlined, size: 18, color: colors.onSurfaceVariant),
+                    const MintMark(size: 18),
                     const SizedBox(width: 8),
-                    Flexible(child: Text('AI is handling this chat',
+                    Flexible(child: Text('Mint is handling this chat',
                       style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant))),
                   ]),
                   if (!_assignedElsewhere && InboxChannel.supported.contains(channel))
@@ -1027,7 +1028,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                       onPressed: sending || uploading || updatingConversation ||
                           dictating || startingDictation
                           ? null : () => openDetails(InboxDetailsSection.mode),
-                      child: const Text('Switch to Human'),
+                      child: const Text('Reply yourself'),
                     ),
                 ],
               ),

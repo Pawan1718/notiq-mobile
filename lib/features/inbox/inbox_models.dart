@@ -137,7 +137,7 @@ class InboxMessage {
   String? get senderLabel {
     if (isCampaign) return campaignName.isEmpty ? 'Campaign' : 'Campaign · $campaignName';
     return switch (senderType.toString().toLowerCase()) {
-      '2' || 'bot' => 'AI Assistant',
+      '2' || 'bot' => 'Mint',
       '3' || 'agent' => replyAgentName.trim().isEmpty ? 'Human agent' : replyAgentName,
       '4' || 'system' => 'System',
       _ => null,

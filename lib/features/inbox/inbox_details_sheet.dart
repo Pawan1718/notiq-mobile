@@ -7,6 +7,7 @@ import 'inbox_channel_availability.dart';
 import '../../core/auth/auth_controller.dart';
 import 'widgets/conversation_tile.dart';
 import 'widgets/channel_badge.dart';
+import 'widgets/mint_mark.dart';
 import '../contacts/contact_repository.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 
@@ -147,12 +148,12 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
       _ => 'Status unavailable',
     };
     final modeLabel = switch (conversation.mode) {
-      1 => 'AI mode',
-      2 => 'Human mode',
+      1 => 'Mint',
+      2 => 'You',
       _ => 'Mode unavailable',
     };
     final modeIcon = conversation.mode == 1
-        ? Icons.smart_toy_outlined : Icons.person_outline;
+        ? const MintMark() : const Icon(Icons.person_outline, size: 16);
     Widget sectionHeading(String title) => Padding(
       padding: const EdgeInsets.only(top: 20, bottom: 8),
       child: Text(title, style: theme.textTheme.titleMedium?.copyWith(
@@ -219,7 +220,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             if (!widget.fullPage) Row(children: [
               Expanded(child: Text(switch (widget.section) {
                 InboxDetailsSection.status => 'Change status',
-                InboxDetailsSection.mode => 'AI / Human mode',
+                InboxDetailsSection.mode => 'Who should reply?',
                 InboxDetailsSection.assignment => 'Assign conversation',
                 InboxDetailsSection.tags => 'Manage tags',
                 InboxDetailsSection.notes => 'Internal notes',
@@ -265,7 +266,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                         children: [
                           Chip(avatar: const Icon(Icons.circle, size: 8), label: Text(statusLabel)),
                           if (InboxChannel.supported.contains(conversation.channel))
-                            Chip(avatar: Icon(modeIcon, size: 16), label: Text(modeLabel)),
+                            Chip(avatar: modeIcon, label: Text(modeLabel)),
                           if (conversation.canCollaborate)
                             Chip(avatar: const Icon(Icons.person_outline, size: 16),
                               label: Text(conversation.assignedUserName?.trim().isNotEmpty == true
@@ -403,14 +404,14 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             const SizedBox(height: 22),
             ],
             if (showMode) ...[
-            Text('Conversation mode',
+            if (all) Text('Who should reply?',
                 style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             SegmentedButton<int>(
               direction: stackControls ? Axis.vertical : Axis.horizontal,
               segments: [
-                ButtonSegment(value: 1, label: const Text('AI'), enabled: owner || conversation.mode == 1),
-                const ButtonSegment(value: 2, label: Text('Human')),
+                ButtonSegment(value: 1, icon: const MintMark(), label: const Text('Mint'), enabled: owner || conversation.mode == 1),
+                const ButtonSegment(value: 2, icon: Icon(Icons.person_outline), label: Text('You')),
               ],
               emptySelectionAllowed: true,
               selected: {if (const [1, 2].contains(conversation.mode)) conversation.mode},
@@ -421,7 +422,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
               },
             ),
             if (owner && conversation.channel == InboxChannel.whatsapp)
-              const Text('Resuming AI requires workspace WhatsApp AI readiness.'),
+              const Text('Mint needs WhatsApp AI enabled in your workspace.'),
             const SizedBox(height: 22),
             ],
             if (showAssignment) ...[
@@ -560,7 +561,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
               if (conversation.canCollaborate)
                 _customerMenuItem('status', Icons.check_circle_outline, 'Change status'),
               if (InboxChannel.supported.contains(conversation.channel))
-                _customerMenuItem('mode', modeIcon, 'AI / Human mode'),
+                _customerMenuItem('mode', Icons.person_outline, 'Who should reply?', leading: modeIcon),
               if (conversation.canCollaborate)
                 _customerMenuItem('assignment', Icons.person_add_outlined, 'Assign conversation'),
               _customerMenuItem('refresh', Icons.refresh, 'Refresh details'),
@@ -577,11 +578,11 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
     );
   }
 
-  PopupMenuItem<String> _customerMenuItem(String value, IconData icon, String label) {
+  PopupMenuItem<String> _customerMenuItem(String value, IconData icon, String label, {Widget? leading}) {
     return PopupMenuItem(
       value: value,
       child: Row(children: [
-        Icon(icon, size: 20),
+        leading ?? Icon(icon, size: 20),
         const SizedBox(width: 12),
         Expanded(child: Text(label)),
       ]),

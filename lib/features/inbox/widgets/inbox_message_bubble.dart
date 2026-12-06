@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../core/theme/notiq_theme.dart';
 import '../inbox_models.dart';
 import '../inbox_media_view.dart';
+import 'mint_mark.dart';
 
 IconData? inboxDeliveryIcon(Object? status) => switch (inboxDeliveryLabel(status)) {
   'Sent' => Icons.done,
@@ -80,7 +81,14 @@ class InboxMessageBubble extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (sender != null) Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text(sender, style: TextStyle(color: foreground, fontSize: 12, fontWeight: FontWeight.w700)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (!message.isCampaign && (senderType == '2' || senderType == 'bot')) ...[
+                  MintMark(size: 14, color: foreground),
+                  const SizedBox(width: 5),
+                ],
+                Flexible(child: Text(sender, style: TextStyle(
+                  color: foreground, fontSize: 12, fontWeight: FontWeight.w700))),
+              ]),
             ),
             if (quoted != null)
               Container(
