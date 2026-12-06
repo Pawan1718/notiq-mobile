@@ -380,15 +380,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (context) => Theme(
           data: NotiqTheme.conversation(Theme.of(context)),
-          child: Scaffold(
-            appBar: AppBar(title: const Text('Customer details')),
-            body: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: details,
-              ),
-            ),
-          ),
+          child: details,
         ),
       ));
     } else {

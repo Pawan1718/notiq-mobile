@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'inbox_models.dart';
 import 'inbox_repository.dart';
@@ -9,7 +10,7 @@ import 'widgets/channel_badge.dart';
 import '../contacts/contact_repository.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 
-enum InboxDetailsSection { all, customer, assignment, mode, tags, notes }
+enum InboxDetailsSection { all, customer, assignment, mode, status, tags, notes }
 
 /// Conversation collaboration controls backed by existing Notiq API routes.
 class InboxDetailsSheet extends ConsumerStatefulWidget {
@@ -101,11 +102,57 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
     }
   }
 
+  Future<void> _editSection(InboxDetailsSection section) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: section == InboxDetailsSection.notes ? .82 : .65,
+        child: InboxDetailsSheet(
+          conversation: conversation,
+          section: section,
+          onUpdated: (updated) {
+            if (!mounted) return;
+            setState(() => conversation = updated);
+            widget.onUpdated(updated);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _copyContactValue(String label, String value) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: value));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$label copied')),
+      );
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Couldn’t copy. Try again.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final repo = ref.read(inboxRepositoryProvider);
     final theme = Theme.of(context);
-    final all = widget.section == InboxDetailsSection.all;
+    final all = widget.section == InboxDetailsSection.all && !widget.fullPage;
+    final statusLabel = switch (conversation.status) {
+      1 => 'Open',
+      2 => 'Resolved',
+      3 => 'Pending',
+      _ => 'Status unavailable',
+    };
+    final modeLabel = switch (conversation.mode) {
+      1 => 'AI mode',
+      2 => 'Human mode',
+      _ => 'Mode unavailable',
+    };
+    final modeIcon = conversation.mode == 1
+        ? Icons.smart_toy_outlined : Icons.person_outline;
     Widget sectionHeading(String title) => Padding(
       padding: const EdgeInsets.only(top: 20, bottom: 8),
       child: Text(title, style: theme.textTheme.titleMedium?.copyWith(
@@ -119,7 +166,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
     final owner = isInboxOwner(account?.role);
     final userId = account?.userId;
     final showNotes = conversation.canUseNotes && (all || widget.section == InboxDetailsSection.notes);
-    final showCustomer = all || widget.section == InboxDetailsSection.customer;
+    final showCustomer = widget.fullPage || all || widget.section == InboxDetailsSection.customer;
     final contactId = conversation.contactId;
     final profile = showCustomer && contactId != null && contactId > 0
         ? ref.watch(contactDetailProvider(contactId)) : null;
@@ -159,7 +206,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
     );
     final assignees = showAssignment ? ref.watch(inboxAssigneesProvider) : const AsyncData<List<InboxAssignee>>([]);
     final tags = showTags ? ref.watch(inboxTagsProvider) : const AsyncData<List<InboxTag>>([]);
-    return LayoutBuilder(builder: (context, constraints) {
+    final body = LayoutBuilder(builder: (context, constraints) {
       final stackControls = constraints.maxWidth < 360 ||
           MediaQuery.textScalerOf(context).scale(14) > 19;
       return SafeArea(
@@ -170,7 +217,14 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
           shrinkWrap: !widget.fullPage,
           children: [
             if (!widget.fullPage) Row(children: [
-              Expanded(child: Text('Conversation details',
+              Expanded(child: Text(switch (widget.section) {
+                InboxDetailsSection.status => 'Change status',
+                InboxDetailsSection.mode => 'AI / Human mode',
+                InboxDetailsSection.assignment => 'Assign conversation',
+                InboxDetailsSection.tags => 'Manage tags',
+                InboxDetailsSection.notes => 'Internal notes',
+                _ => 'Conversation details',
+              },
                   style: Theme.of(context).textTheme.titleLarge)),
               IconButton(
                 tooltip: 'Close details',
@@ -184,7 +238,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   color: Theme.of(context).colorScheme.error)),
             ),
             const SizedBox(height: 12),
-            if (all || widget.section == InboxDetailsSection.customer) ...[
+            if (showCustomer) ...[
               if (widget.fullPage)
                 Card(
                   margin: EdgeInsets.zero,
@@ -203,6 +257,21 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                       Text(InboxChannel.label(conversation.channel),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant)),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          Chip(avatar: const Icon(Icons.circle, size: 8), label: Text(statusLabel)),
+                          if (InboxChannel.supported.contains(conversation.channel))
+                            Chip(avatar: Icon(modeIcon, size: 16), label: Text(modeLabel)),
+                          if (conversation.canCollaborate)
+                            Chip(avatar: const Icon(Icons.person_outline, size: 16),
+                              label: Text(conversation.assignedUserName?.trim().isNotEmpty == true
+                                  ? conversation.assignedUserName! : 'Unassigned')),
+                        ],
+                      ),
                     ]),
                   ),
                 )
@@ -217,14 +286,26 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
               sectionCard([
                 for (final field in contactFields)
                   ListTile(contentPadding: EdgeInsets.zero,
-                    leading: Icon(field.icon),
+                    leading: field.label == 'WhatsApp'
+                        ? const ChannelBadge(channel: InboxChannel.whatsapp)
+                        : Icon(field.icon),
                     title: Text(field.label),
-                    subtitle: SelectableText(field.value.trim())),
-                if (contact?.email.trim().isNotEmpty == true)
+                    subtitle: SelectableText(field.value.trim()),
+                    trailing: IconButton(
+                      tooltip: 'Copy ${field.label}',
+                      icon: const Icon(Icons.copy_outlined),
+                      onPressed: () => _copyContactValue(field.label, field.value.trim()),
+                    )),
+                if (contact != null && contact.email.trim().isNotEmpty)
                   ListTile(contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.email_outlined),
                     title: const Text('Email'),
-                    subtitle: SelectableText(contact!.email.trim())),
+                    subtitle: SelectableText(contact.email.trim()),
+                    trailing: IconButton(
+                      tooltip: 'Copy email',
+                      icon: const Icon(Icons.copy_outlined),
+                      onPressed: () => _copyContactValue('Email', contact.email.trim()),
+                    )),
                 if (profile?.isLoading == true && contact == null)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 16),
@@ -245,13 +326,15 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   ListTile(contentPadding: EdgeInsets.zero,
                     title: const Text('Contact status'),
                     subtitle: Text(contact.active ? 'Active' : 'Inactive')),
-                  ListTile(contentPadding: EdgeInsets.zero,
+                  ExpansionTile(tilePadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.verified_user_outlined),
                     title: const Text('Channel consent'),
-                    subtitle: Text([
+                    expandedAlignment: AlignmentDirectional.centerStart,
+                    children: [Text([
                       'WhatsApp: ${contact.whatsappAllowed ? 'Allowed' : 'Not allowed'}',
                       'SMS: ${contact.smsAllowed ? 'Allowed' : 'Not allowed'}',
                       'Email: ${contact.emailAllowed ? 'Allowed' : 'Not allowed'}',
-                    ].join('\n'))),
+                    ].join('\n'))]),
                 ],
               ]),
               if (widget.onOpenMedia != null || widget.onOpenTimeline != null) ...[
@@ -259,7 +342,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                 sectionCard([
                   if (widget.onOpenMedia != null)
                     ListTile(contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.perm_media_outlined),
+                      leading: const Icon(Icons.folder_outlined),
                       title: const Text('Media & documents'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: saving ? null : widget.onOpenMedia),
@@ -275,9 +358,32 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
               ],
               const SizedBox(height: 12),
             ],
-            if (widget.fullPage && (showAssignment || showMode))
-              sectionHeading('Conversation settings'),
-            if (all && conversation.canCollaborate) ...[
+            if (widget.fullPage && (conversation.canTag || conversation.canUseNotes)) ...[
+              sectionHeading('Workspace'),
+              sectionCard([
+                if (conversation.canTag)
+                  ListTile(contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.sell_outlined),
+                    title: const Text('Tags'),
+                    subtitle: Text(conversation.tags.isEmpty ? 'No tags assigned'
+                      : conversation.tags.map((tag) => tag.name).join(', '),
+                      maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: saving ? null : () => _editSection(InboxDetailsSection.tags)),
+                if (conversation.canTag && conversation.canUseNotes) const Divider(height: 1),
+                if (conversation.canUseNotes)
+                  ListTile(contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.sticky_note_2_outlined),
+                    title: const Text('Internal notes'),
+                    subtitle: Text(conversation.internalNotes == null ? 'Notes unavailable'
+                      : conversation.internalNotes!.trim().isEmpty ? 'No notes yet'
+                      : conversation.internalNotes!,
+                      maxLines: 3, overflow: TextOverflow.ellipsis),
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: saving ? null : () => _editSection(InboxDetailsSection.notes)),
+              ]),
+            ],
+            if ((all || widget.section == InboxDetailsSection.status) && conversation.canCollaborate) ...[
             Text('Status', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             SegmentedButton<int>(
@@ -351,8 +457,6 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             ],
             if (showAssignment && userId != null && userId > 0 && conversation.assignedUserId != userId)
               OutlinedButton(onPressed: saving ? null : () => update(() => repo.updateAssignment(conversation.id, userId, channel: conversation.channel)), child: const Text('Assign to me')),
-            if (widget.fullPage && (showTags || showNotes))
-              sectionHeading('Workspace'),
             if (showTags) ...[
             Row(children: [Expanded(child: Text('Tags', style: Theme.of(context).textTheme.titleMedium)),
               TextButton.icon(onPressed: saving ? null : createTag, icon: const Icon(Icons.add), label: const Text('New tag'))]),
@@ -424,5 +528,63 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
       ),
       );
     });
+
+    if (!widget.fullPage) return body;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Customer details'),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Customer details actions',
+            icon: const Icon(Icons.more_vert_rounded),
+            offset: const Offset(0, 8),
+            enabled: !saving,
+            onSelected: (action) {
+              switch (action) {
+                case 'status': _editSection(InboxDetailsSection.status); break;
+                case 'mode': _editSection(InboxDetailsSection.mode); break;
+                case 'assignment': _editSection(InboxDetailsSection.assignment); break;
+                case 'refresh':
+                  if (contactId != null && contactId > 0) {
+                    ref.invalidate(contactDetailProvider(contactId));
+                  }
+                  update(() async {
+                    final refreshed = await repo.findConversation(conversation);
+                    if (refreshed == null) throw StateError('Conversation unavailable');
+                    return refreshed;
+                  });
+                  break;
+              }
+            },
+            itemBuilder: (_) => [
+              if (conversation.canCollaborate)
+                _customerMenuItem('status', Icons.check_circle_outline, 'Change status'),
+              if (InboxChannel.supported.contains(conversation.channel))
+                _customerMenuItem('mode', modeIcon, 'AI / Human mode'),
+              if (conversation.canCollaborate)
+                _customerMenuItem('assignment', Icons.person_add_outlined, 'Assign conversation'),
+              _customerMenuItem('refresh', Icons.refresh, 'Refresh details'),
+            ],
+          ),
+        ],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: body,
+        ),
+      ),
+    );
+  }
+
+  PopupMenuItem<String> _customerMenuItem(String value, IconData icon, String label) {
+    return PopupMenuItem(
+      value: value,
+      child: Row(children: [
+        Icon(icon, size: 20),
+        const SizedBox(width: 12),
+        Expanded(child: Text(label)),
+      ]),
+    );
   }
 }
