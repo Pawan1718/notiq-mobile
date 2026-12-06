@@ -433,18 +433,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                             ),
                           ),
                           trailing: item.unreadCount > 0
-                              ? Container(
-                                  constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                                  decoration: BoxDecoration(
-                                    color: colors.primary,
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text('${item.unreadCount}',
-                                      style: TextStyle(color: colors.onPrimary,
-                                          fontWeight: FontWeight.w700, fontSize: 12)),
-                                )
+                              ? InboxUnreadBadge(count: item.unreadCount)
                               : const Icon(Icons.chevron_right_rounded),
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute<void>(builder: (_) => ConversationPage(
@@ -459,6 +448,45 @@ class _InboxPageState extends ConsumerState<InboxPage> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A compact, content-sized trailing badge. A Container with alignment and
+/// no width expands to the full ListTile width and breaks its layout.
+class InboxUnreadBadge extends StatelessWidget {
+  const InboxUnreadBadge({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      label: '$count unread messages',
+      excludeSemantics: true,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          color: colors.primary,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Align(
+          alignment: Alignment.center,
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Text(
+            count > 99 ? '99+' : '$count',
+            maxLines: 1,
+            style: TextStyle(
+              color: colors.onPrimary,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
         ),
       ),
     );
