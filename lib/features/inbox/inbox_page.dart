@@ -199,7 +199,13 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   Widget build(BuildContext context) {
     final filter = activeFilter;
     final result = ref.watch(inboxFilteredProvider(filter));
-    final cached = ref.watch(inboxSessionCacheProvider).lists[filter];
+    final cache = ref.watch(inboxSessionCacheProvider);
+    ref.listen(inboxFilteredProvider(filter), (_, next) {
+      final data = next.asData?.value;
+      if (data != null) cache.saveList(filter, data);
+    });
+    if (result.asData != null) cache.saveList(filter, result.asData!.value);
+    final cached = cache.lists[filter];
     final visible = result.valueOrNull ?? cached;
     final counts = ref.watch(inboxUnreadCountsProvider).valueOrNull;
     final theme = Theme.of(context);
@@ -849,6 +855,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   @override
   Widget build(BuildContext context) {
     final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
+    ref.listen(inboxHistoryProvider(widget.conversationId), (_, next) {
+      final data = next.asData?.value;
+      if (data != null) _sessionCache.saveHistory(widget.conversationId, data);
+    });
+    if (messages.asData != null) _sessionCache.saveHistory(widget.conversationId, messages.asData!.value);
     final cached = _sessionCache.histories[widget.conversationId];
     final visible = messages.valueOrNull ?? cached;
     final theme = Theme.of(context);
