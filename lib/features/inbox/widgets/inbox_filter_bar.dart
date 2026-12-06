@@ -3,6 +3,36 @@ import '../inbox_models.dart';
 
 enum InboxConversationFilter { all, unread, mine, resolved }
 
+/// Keep the same horizontal chip footprint until connection discovery resolves.
+/// Decorative, non-interactive, and does not imply any channel is connected.
+class InboxChannelFilterSkeleton extends StatelessWidget {
+  const InboxChannelFilterSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 2.0).toDouble();
+    return Semantics(
+      label: 'Loading connected channels',
+      liveRegion: true,
+      child: ExcludeSemantics(child: IgnorePointer(child: _FilterRow(children: [
+        for (final width in [96.0, 86.0, 102.0, 92.0])
+          SizedBox(height: 48 + (scale - 1) * 18,
+            child: Center(child: Container(
+              width: width * scale,
+              height: 32 + (scale - 1) * 18,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: theme.colorScheme.outlineVariant),
+              ),
+            )),
+          ),
+      ]))),
+    );
+  }
+}
+
 class InboxChannelFilterBar extends StatelessWidget {
   const InboxChannelFilterBar({super.key, required this.channels,
     required this.counts, required this.selected, required this.onSelected});

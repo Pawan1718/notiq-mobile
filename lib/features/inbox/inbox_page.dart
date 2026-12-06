@@ -462,7 +462,9 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                   ),
                 ),
               ),
-            InboxChannelFilterBar(
+            if (availability.isLoading && availability.valueOrNull == null)
+              const InboxChannelFilterSkeleton()
+            else InboxChannelFilterBar(
               channels: channels,
               counts: counts,
               selected: channelFilter,
@@ -472,7 +474,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                 }
               },
             ),
-            if (availability.hasError || availability.valueOrNull?.incomplete == true)
+            if (!availability.isLoading && (availability.hasError || availability.valueOrNull?.incomplete == true))
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: TextButton(
