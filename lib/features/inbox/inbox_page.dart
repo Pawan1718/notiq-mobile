@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'inbox_sync_state.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/theme/notiq_theme.dart';
@@ -50,11 +51,15 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       }
     });
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
-      if (next.valueOrNull != null && mounted) {
+      if (next.valueOrNull?.requiresSync == true && mounted) {
         // Collapse bursts of message/status events into one list refresh.
         _refreshTimer ??= Timer(const Duration(milliseconds: 250), () {
           _refreshTimer = null;
-          if (mounted) ref.invalidate(inboxFilteredProvider(activeFilter));
+          if (mounted) {
+            // Offset pages become stale when new conversations move to the top.
+            setState(() => resetInbox(scrollToTop: false));
+            ref.invalidate(inboxFilteredProvider(activeFilter));
+          }
         });
       }
     });
@@ -69,18 +74,18 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     super.dispose();
   }
 
-  void resetInbox() {
+  void resetInbox({bool scrollToTop = true}) {
     listGeneration++;
     page = 1;
     extraConversations.clear();
     moreFailed = false;
     paginationError = null;
     loadingMore = false;
-    if (scrollController.hasClients) scrollController.jumpTo(0);
+    if (scrollToTop && scrollController.hasClients) scrollController.jumpTo(0);
   }
 
   Future<void> _loadMore() async {
-    if (loadingMore || !mounted) return;
+    if (loadingMore || moreFailed || !mounted) return;
     final filter = activeFilter;
     final current = ref.read(inboxFilteredProvider(filter)).valueOrNull;
     if (current == null || page >= current.totalPages) return;
@@ -194,6 +199,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   Widget build(BuildContext context) {
     final filter = activeFilter;
     final result = ref.watch(inboxFilteredProvider(filter));
+    final cached = ref.watch(inboxSessionCacheProvider).lists[filter];
+    final visible = result.valueOrNull ?? cached;
     final counts = ref.watch(inboxUnreadCountsProvider).valueOrNull;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -243,6 +250,9 @@ class _InboxPageState extends ConsumerState<InboxPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            const InboxConnectionNotice(),
+            if (result.hasError && visible != null)
+              InboxStaleNotice(onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -349,7 +359,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             ),
             const Divider(height: 1),
             Expanded(
-              child: result.when(
+              child: (visible == null ? result : AsyncData(visible)).when(
                 loading: () => const NotiqPageState.loading(),
                 error: (_, __) => NotiqPageState.error(title: 'Inbox could not be loaded', onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
                 data: (data) {
@@ -397,7 +407,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                           return Center(child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: moreFailed ? TextButton(
-                              onPressed: _loadMore,
+                              onPressed: () { setState(() => moreFailed = false); _loadMore(); },
                               child: Text(paginationError ?? 'Retry loading conversations'),
                             ) : loadingMore
                               ? const CircularProgressIndicator()
@@ -506,6 +516,8 @@ class ConversationPage extends ConsumerStatefulWidget {
 
 class _ConversationPageState extends ConsumerState<ConversationPage> {
   final controller = TextEditingController();
+  late final InboxSessionCache _sessionCache;
+  bool _replyUnconfirmed = false;
   bool sending = false;
   bool uploading = false;
   InboxAttachment? attachment;
@@ -528,12 +540,24 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   void initState() {
     super.initState();
     currentConversation = widget.initialConversation;
+    _sessionCache = ref.read(inboxSessionCacheProvider);
+    controller.text = _sessionCache.drafts[widget.conversationId] ?? '';
+    controller.addListener(_saveDraft);
+    _replyUnconfirmed = _sessionCache.unconfirmed.contains(widget.conversationId);
     if ((currentConversation?.unreadCount ?? 0) > 0 && InboxChannel.supported.contains(channel)) {
       WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) markRead(); });
     }
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       final event = next.valueOrNull;
-      if (event == null || !mounted) return;
+      if (event == null || !event.requiresSync || !mounted) return;
+      if (event.conversationId == widget.conversationId && event.updatedConversation != null && currentConversation != null) {
+        final updated = applyInboxConversationUpdate(currentConversation!, event.updatedConversation!);
+        if (updated != null) setState(() => currentConversation = updated);
+      }
+      if (event.conversationId == widget.conversationId && event.messageId != null && event.messageStatus != null) {
+        final index = olderMessages.indexWhere((message) => message.id == event.messageId);
+        if (index >= 0) setState(() => olderMessages[index] = olderMessages[index].withStatus(event.messageStatus));
+      }
       if (event.conversationId == null ||
           event.conversationId == widget.conversationId) {
         _historyRefreshTimer ??= Timer(const Duration(milliseconds: 250), () {
@@ -544,8 +568,13 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     });
   }
 
+  void _saveDraft() {
+    _sessionCache.saveDraft(widget.conversationId, controller.text);
+  }
+
   @override
   void dispose() {
+    controller.removeListener(_saveDraft);
     _historyRefreshTimer?.cancel();
     dictationGeneration++;
     recognizer.cancel();
@@ -564,7 +593,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       if (next.hasMore && (next.nextBeforeMessageId == null || next.nextBeforeMessageId! >= cursor)) {
         throw const FormatException('Invalid history cursor');
       }
-      setState(() { olderMessages.addAll(next.items); olderPage = next; });
+      setState(() {
+        final ids = olderMessages.map((message) => message.id).toSet();
+        olderMessages.addAll(next.items.where((message) => ids.add(message.id)));
+        olderPage = next;
+      });
     } catch (_) {
       if (mounted) setState(() => historyError = 'Could not load older messages. Retry.');
     } finally {
@@ -768,9 +801,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       final validation = InboxMediaRules.validateBody(body, attachment?.mime);
       if (validation != null) { setState(() => error = validation); return; }
     }
+    if (_replyUnconfirmed) {
+      setState(() => error = 'Previous reply was not confirmed. Check the conversation and acknowledge before resending.');
+      return;
+    }
     setState(() { sending = true; error = null; });
+    // Mark before the request so leaving the chat during a send cannot cause a blind retry.
+    _sessionCache.unconfirmed.add(widget.conversationId);
     try {
       await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body, channel: channel, attachment: attachment);
+      _sessionCache.unconfirmed.remove(widget.conversationId);
+      _sessionCache.saveDraft(widget.conversationId, '');
       if (!mounted) return;
       controller.clear();
       setState(() => attachment = null);
@@ -778,7 +819,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
     } catch (_) {
-      if (mounted) setState(() => error = 'Reply not confirmed. Refresh the conversation before retrying to avoid duplicates.');
+      if (mounted) setState(() { _replyUnconfirmed = true; error = 'Reply not confirmed. Check messages before trying again.'; });
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -808,6 +849,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   @override
   Widget build(BuildContext context) {
     final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
+    final cached = _sessionCache.histories[widget.conversationId];
+    final visible = messages.valueOrNull ?? cached;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
@@ -850,6 +893,28 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       ),
       body: SafeArea(
         child: Column(children: [
+          const InboxConnectionNotice(),
+          if (messages.hasError && visible != null)
+            InboxStaleNotice(onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
+          if (_replyUnconfirmed) MaterialBanner(
+            content: const Text('Previous reply unconfirmed. Refresh and check for duplicates before resending.'),
+            actions: [TextButton(onPressed: () async {
+              try {
+                await ref.refresh(inboxHistoryProvider(widget.conversationId).future);
+                if (!mounted) return;
+                final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+                  title: const Text('Allow another send?'),
+                  content: const Text('Check that your earlier reply was not already sent. Resending can create duplicates.'),
+                  actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                    TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('I checked'))],
+                ));
+                if (confirmed == true && mounted) setState(() {
+                  _sessionCache.unconfirmed.remove(widget.conversationId);
+                  _replyUnconfirmed = false;
+                });
+              } catch (_) { if (mounted) setState(() => error = 'Could not refresh messages. Try again.'); }
+            }, child: const Text('Check & unlock'))],
+          ),
           if (currentConversation != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
@@ -879,7 +944,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                 child: const Text('Dismiss'),
               )],
             ),
-          Expanded(child: messages.when(
+          Expanded(child: (visible == null ? messages : AsyncData(visible)).when(
             loading: () => const NotiqPageState.loading(),
             error: (_, __) => NotiqPageState.error(title: 'Messages could not be loaded', onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
             data: (latest) {
@@ -899,6 +964,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         );
                       }
                       final message = items[index - (more ? 1 : 0)];
+                      final delivery = inboxDeliveryLabel(message.status);
                       final outbound = message.direction == 2 ||
                           message.direction?.toString().toLowerCase() == 'outbound';
                       return Align(
@@ -942,6 +1008,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                                         style: TextStyle(fontSize: 11,
                                           color: outbound ? NotiqTheme.outgoingText(colors) : colors.onSurfaceVariant)),
                                     ],
+                                    if (outbound && delivery != null) Text(delivery, style: TextStyle(fontSize: 10, color: NotiqTheme.outgoingText(colors))),
                                     if (message.createdAt != null) ...[
                                       const SizedBox(height: 5),
                                       Text(
@@ -1015,7 +1082,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               const SizedBox(width: 8),
               IconButton.filled(
                 tooltip: 'Send reply',
-                onPressed: sending || uploading || dictating || startingDictation || currentConversation?.canReply != true ? null : sendReply,
+                onPressed: _replyUnconfirmed || sending || uploading || dictating || startingDictation || currentConversation?.canReply != true ? null : sendReply,
                 icon: sending
                     ? SizedBox(width: 18, height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2,
