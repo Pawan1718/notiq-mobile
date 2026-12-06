@@ -235,7 +235,7 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
                   if (widget.unreadBoundaryIncomplete && !widget.searching)
                     const _TimelineLabel('Unread boundary not available in loaded history'),
                   if (widget.loadingOlder)
-                    const Semantics(label: 'Loading older messages', child: MessageBubbleSkeleton(long: true))
+                    Semantics(label: 'Loading older messages', child: const MessageBubbleSkeleton(long: true))
                   else TextButton(
                     onPressed: _loadOlder,
                     child: Text(widget.historyError ?? (widget.historyGap ? 'Load missing history' : 'Load older messages')),

@@ -543,7 +543,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                               onPressed: () { setState(() => moreFailed = false); _loadMore(); },
                               child: Text(paginationError ?? 'Retry loading conversations'),
                             ) : loadingMore || refreshingList
-                              ? const Semantics(label: 'Loading more conversations', child: InboxRowSkeleton())
+                              ? Semantics(label: 'Loading more conversations', child: const InboxRowSkeleton())
                               : TextButton(
                                   onPressed: _loadMore,
                                   child: const Text('Load more conversations'),
