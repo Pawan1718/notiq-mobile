@@ -142,6 +142,13 @@ class InboxRepository {
     return response.data ?? const [];
   }
 
+  Future<InboxConversation> setPinned(int id, bool pinned, {required int channel}) {
+    if (!const [InboxChannel.whatsapp, InboxChannel.instagram, InboxChannel.messenger].contains(channel)) {
+      throw UnsupportedError('Pinning unavailable on this channel');
+    }
+    return _updateConversation(id, 'pin', {'isPinned': pinned}, channel);
+  }
+
   Future<InboxConversation> updateAssignment(int id, int? assignedUserId, {int channel = InboxChannel.whatsapp}) =>
       _updateConversation(id, 'assignment', {'assignedUserId': assignedUserId}, channel);
 

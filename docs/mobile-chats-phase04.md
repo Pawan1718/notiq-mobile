@@ -1,0 +1,6 @@
+# Phase 04 — Conversation list
+- Compact native row, initials and channel glyph, server preview, unread badge, pin/status, local relative date formatting. No avatar URL or structured last-media field in conversation DTO; media icons are only based on known exact preview placeholders, not captions.
+- Server pin API for WhatsApp, Instagram and Messenger; Website excluded. Long press exposes pin/unpin, mark read, resolve/reopen where supported. End-to-start swipe performs mark read or pin/unpin; never dismisses the row. Mutations await server confirmation; server permissions remain authoritative.
+- Keep loaded pages and scroll controller on realtime refresh; reconcile pages using existing filters and generation guards, deduplicate and sort pinned/latest. Pixel scroll position is retained where possible; exact visible-anchor and high-burst profiling remain Phase 10/12.
+- New Chat FAB is explicitly a Web Quick Send handoff when a verified WhatsApp provider is connected. No native initiation, token transfer or blind send. Native approved-template recipient flow deferred until Phase 07 contract/validation work. No social/website unsolicited initiation.
+- Tests added; Flutter analyzer, Android build and device regression not executed here. No backend, VPS, DB, dependencies, main merge or manual CI trigger.

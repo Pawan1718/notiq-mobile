@@ -2,6 +2,9 @@ import 'dart:async';
 import 'inbox_sync_state.dart';
 import 'inbox_channel_availability.dart';
 import 'widgets/inbox_filter_bar.dart';
+import 'widgets/conversation_tile.dart';
+import '../../core/api/api_config.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/notiq_theme.dart';
 import '../../core/widgets/notiq_page_state.dart';
@@ -28,11 +31,15 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   final List<InboxConversation> extraConversations = [];
   bool loadingMore = false;
   bool moreFailed = false;
+  bool refreshingList = false;
+  bool refreshAgain = false;
+  final Set<int> pendingRowActions = {};
   int listGeneration = 0;
   Timer? _refreshTimer;
   Timer? _searchTimer;
   String view = 'all';
   String? paginationError;
+  String? refreshError;
   bool unreadOnly = false;
   String search = '';
   bool searchOpen = false;
@@ -59,9 +66,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
         _refreshTimer ??= Timer(const Duration(milliseconds: 250), () {
           _refreshTimer = null;
           if (mounted) {
-            // Offset pages become stale when new conversations move to the top.
-            setState(() => resetInbox(scrollToTop: false));
-            ref.invalidate(inboxFilteredProvider(activeFilter));
+            // Refresh the loaded range instead of collapsing it to page one.
+            unawaited(_refreshVisible());
           }
         });
       }
@@ -84,12 +90,15 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     extraConversations.clear();
     moreFailed = false;
     paginationError = null;
+    refreshError = null;
     loadingMore = false;
+    refreshingList = false;
+    refreshAgain = false;
     if (scrollToTop && scrollController.hasClients) scrollController.jumpTo(0);
   }
 
   Future<void> _loadMore() async {
-    if (loadingMore || moreFailed || !mounted) return;
+    if (loadingMore || refreshingList || moreFailed || !mounted) return;
     final filter = activeFilter;
     final current = ref.read(inboxFilteredProvider(filter)).valueOrNull;
     if (current == null || page >= current.totalPages) return;
@@ -138,6 +147,133 @@ class _InboxPageState extends ConsumerState<InboxPage> {
         setState(() => loadingMore = false);
       }
     }
+  }
+
+  Future<void> _refreshVisible() async {
+    if (!mounted) return;
+    if (refreshingList) { refreshAgain = true; return; }
+    final filter = activeFilter;
+    final loadedPages = page;
+    final generation = ++listGeneration;
+    setState(() {
+      refreshingList = true;
+      refreshError = null;
+      loadingMore = false;
+      moreFailed = false;
+    });
+    try {
+      final first = await ref.refresh(inboxFilteredProvider(filter).future);
+      if (!mounted || generation != listGeneration) return;
+      final repo = ref.read(inboxRepositoryProvider);
+      final last = loadedPages < first.totalPages ? loadedPages : first.totalPages;
+      final refreshed = <InboxConversation>[];
+      final seen = first.items.map((item) => item.id).toSet();
+      for (var i = 2; i <= last; i++) {
+        final next = await repo.conversations(page: i, search: filter.search,
+          status: filter.status, mode: filter.mode, channel: filter.channel,
+          unreadOnly: filter.unreadOnly, tagId: filter.tagId, view: filter.view);
+        if (!mounted || generation != listGeneration) return;
+        refreshed.addAll(next.items.where((item) => seen.add(item.id)));
+      }
+      if (!mounted || generation != listGeneration) return;
+      setState(() {
+        extraConversations
+          ..clear()
+          ..addAll(refreshed);
+        page = last < 1 ? 1 : last;
+        paginationError = null;
+      });
+    } catch (_) {
+      if (mounted && generation == listGeneration) {
+        setState(() {
+          refreshError = 'Could not refresh all loaded conversations.';
+        });
+      }
+    } finally {
+      if (mounted && generation == listGeneration) {
+        final again = refreshAgain;
+        setState(() { refreshingList = false; refreshAgain = false; });
+        if (again) unawaited(_refreshVisible());
+      }
+    }
+  }
+
+  Future<void> _rowAction(InboxConversation item, String action) async {
+    if (pendingRowActions.contains(item.id)) return;
+    setState(() => pendingRowActions.add(item.id));
+    try {
+      final repo = ref.read(inboxRepositoryProvider);
+      if (action == 'pin' && item.canPin) {
+        await repo.setPinned(item.id, !item.isPinned, channel: item.channel);
+      } else if (action == 'read' && item.unreadCount > 0) {
+        await repo.markRead(item.id, channel: item.channel);
+      } else if (action == 'status' && item.canCollaborate) {
+        await repo.updateStatus(item.id, item.status == 2 ? 1 : 2, channel: item.channel);
+      } else {
+        return;
+      }
+      if (!mounted) return;
+      ref.invalidate(inboxUnreadCountsProvider);
+      await _refreshVisible();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not update conversation. Check access and retry.')));
+    } finally {
+      if (mounted) setState(() => pendingRowActions.remove(item.id));
+    }
+  }
+
+  Future<void> _showRowActions(InboxConversation item) async {
+    if (pendingRowActions.contains(item.id)) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useRootNavigator: true,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(title: Text(conversationDisplayName(item))),
+          if (item.canPin) ListTile(
+            leading: const Icon(Icons.push_pin_outlined),
+            title: Text(item.isPinned ? 'Unpin' : 'Pin'),
+            onTap: () => Navigator.pop(sheet, 'pin')),
+          if (item.unreadCount > 0 && InboxChannel.supported.contains(item.channel))
+            ListTile(leading: const Icon(Icons.mark_chat_read_outlined),
+              title: const Text('Mark as read'),
+              onTap: () => Navigator.pop(sheet, 'read')),
+          if (item.canCollaborate) ListTile(
+            leading: Icon(item.status == 2 ? Icons.refresh : Icons.check_circle_outline),
+            title: Text(item.status == 2 ? 'Reopen' : 'Resolve'),
+            onTap: () => Navigator.pop(sheet, 'status')),
+          if (!item.canPin && item.unreadCount == 0)
+            const ListTile(title: Text('No additional actions available')),
+        ],
+      )),
+    );
+    if (mounted && action != null) await _rowAction(item, action);
+  }
+
+  Future<void> _newChatOnWeb() async {
+    // Quick Send is the existing approved-template/recipient validation flow.
+    // Do not hand off any access token, recipient, or draft in the URL.
+    final uri = Uri.parse(ApiConfig.baseUrl).resolve('/send');
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('New WhatsApp chat'),
+        content: const Text('Open Notiq Web to select a recipient and send a permitted message or approved template. You may need to sign in.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Open Web')),
+        ],
+      ),
+    );
+    if (!mounted || open != true) return;
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) { /* Show the same safe error for an unavailable browser. */ }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not open Notiq Web.')));
   }
 
   void _applySearch(String value) {
@@ -299,12 +435,20 @@ class _InboxPageState extends ConsumerState<InboxPage> {
           ),
         ],
       ),
+      floatingActionButton: !searchOpen && channels.contains(InboxChannel.whatsapp)
+          ? FloatingActionButton.small(
+              tooltip: 'New WhatsApp chat on Web',
+              onPressed: _newChatOnWeb,
+              child: const Icon(Icons.add_comment_outlined),
+            ) : null,
       body: SafeArea(
         top: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const InboxConnectionNotice(),
+            if (refreshError != null)
+              InboxStaleNotice(onRetry: _refreshVisible),
             if (result.hasError && visible != null)
               InboxStaleNotice(onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
             if (searchOpen)
@@ -398,19 +542,23 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                     if (statusFilter != null && item.status != statusFilter) return false;
                     if (selectedTagId != null && !item.tags.any((tag) => tag.id == selectedTagId)) return false;
                     return true;
-                  }).toList();
+                  }).toList()..sort(compareInboxConversations);
                   return RefreshIndicator(
                     onRefresh: () async {
-                      setState(resetInbox);
-                      ref.invalidate(inboxFilteredProvider(filter));
                       ref.invalidate(inboxUnreadCountsProvider);
-                      await ref.read(inboxFilteredProvider(filter).future);
+                      ref.invalidate(inboxChannelAvailabilityProvider);
+                      await _refreshVisible();
                     },
-                    child: ListView.separated(
+                    child: ListView.builder(
+                      padding: EdgeInsets.only(bottom: !searchOpen && channels.contains(InboxChannel.whatsapp) ? 64 : 0),
                       physics: const AlwaysScrollableScrollPhysics(),
                       controller: scrollController,
                       itemCount: matches.isEmpty && page >= data.totalPages ? 1 : matches.length + (page < data.totalPages ? 1 : 0),
-                      separatorBuilder: (_, __) => const Divider(height: 1, indent: 78),
+                      findChildIndexCallback: (key) {
+                        if (key is! ValueKey<int>) return null;
+                        final index = matches.indexWhere((item) => item.id == key.value);
+                        return index < 0 ? null : index;
+                      },
                       itemBuilder: (context, index) {
                         if (matches.isEmpty && page >= data.totalPages) {
                           return Padding(
@@ -435,7 +583,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                             child: moreFailed ? TextButton(
                               onPressed: () { setState(() => moreFailed = false); _loadMore(); },
                               child: Text(paginationError ?? 'Retry loading conversations'),
-                            ) : loadingMore
+                            ) : loadingMore || refreshingList
                               ? const CircularProgressIndicator()
                               : TextButton(
                                   onPressed: _loadMore,
@@ -444,38 +592,41 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                           ));
                         }
                         final item = matches[index];
-                        final name = item.contactName.isEmpty
-                            ? item.phoneNumber : item.contactName;
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 8),
-                          leading: CircleAvatar(
-                            radius: 25,
-                            backgroundColor: colors.primaryContainer,
-                            child: Text(name.isEmpty ? '?' : name[0].toUpperCase(),
-                              style: TextStyle(color: colors.onPrimaryContainer,
-                                  fontWeight: FontWeight.w700)),
-                          ),
-                          title: Text(name, maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontWeight: item.unreadCount > 0
-                                  ? FontWeight.w700 : FontWeight.w600)),
-                          subtitle: Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Text(
-                              '${InboxChannel.label(item.channel)} · ${item.preview.isEmpty ? 'No message preview' : item.preview}',
-                              maxLines: 2, overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                          trailing: item.unreadCount > 0
-                              ? InboxUnreadBadge(count: item.unreadCount)
-                              : const Icon(Icons.chevron_right_rounded),
+                        final busy = pendingRowActions.contains(item.id);
+                        final canRead = item.unreadCount > 0 && InboxChannel.supported.contains(item.channel);
+                        final swipeAction = canRead ? 'read' : item.canPin ? 'pin' : null;
+                        final tile = ConversationTile(
+                          item: item,
+                          busy: busy,
+                          unreadBadge: item.unreadCount > 0 ? InboxUnreadBadge(count: item.unreadCount) : null,
                           onTap: () => Navigator.of(context, rootNavigator: true).push(
                             MaterialPageRoute<void>(builder: (_) => ConversationPage(
-                              conversationId: item.id, title: name,
+                              conversationId: item.id, title: conversationDisplayName(item),
                               initialConversation: item)),
                           ),
+                          onLongPress: () => _showRowActions(item),
+                        );
+                        return Dismissible(
+                          key: ValueKey<int>(item.id),
+                          direction: busy || swipeAction == null ? DismissDirection.none : DismissDirection.endToStart,
+                          background: ColoredBox(
+                            color: colors.primaryContainer,
+                            child: Align(alignment: Alignment.centerRight,
+                              child: Padding(padding: const EdgeInsets.only(right: 20),
+                                child: Icon(canRead ? Icons.mark_chat_read_outlined : Icons.push_pin_outlined,
+                                  color: colors.onPrimaryContainer))),
+                          ),
+                          confirmDismiss: (_) async {
+                            if (swipeAction != null) {
+                              // Action only; never remove a row as a side effect of swiping.
+                              unawaited(_rowAction(item, swipeAction));
+                            }
+                            return false;
+                          },
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            tile,
+                            const Divider(height: 1, indent: 72),
+                          ]),
                         );
                       },
                     ),
