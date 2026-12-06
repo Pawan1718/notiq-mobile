@@ -2,6 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'inbox_models.dart';
 import 'inbox_repository.dart';
+import 'inbox_channel_availability.dart';
+import '../../core/auth/auth_controller.dart';
+import 'widgets/conversation_tile.dart';
+
+enum InboxDetailsSection { all, customer, assignment, mode, tags }
 
 /// Conversation collaboration controls backed by existing Notiq API routes.
 class InboxDetailsSheet extends ConsumerStatefulWidget {
@@ -9,10 +14,12 @@ class InboxDetailsSheet extends ConsumerStatefulWidget {
     super.key,
     required this.conversation,
     required this.onUpdated,
+    this.section = InboxDetailsSection.all,
   });
 
   final InboxConversation conversation;
   final ValueChanged<InboxConversation> onUpdated;
+  final InboxDetailsSection section;
 
   @override
   ConsumerState<InboxDetailsSheet> createState() => _InboxDetailsSheetState();
@@ -47,8 +54,13 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
   @override
   Widget build(BuildContext context) {
     final repo = ref.read(inboxRepositoryProvider);
-    final assignees = ref.watch(inboxAssigneesProvider);
-    final tags = ref.watch(inboxTagsProvider);
+    final all = widget.section == InboxDetailsSection.all;
+    final showAssignment = conversation.canCollaborate && (all || widget.section == InboxDetailsSection.assignment);
+    final showTags = conversation.canTag && (all || widget.section == InboxDetailsSection.tags);
+    final showMode = InboxChannel.supported.contains(conversation.channel) && (all || widget.section == InboxDetailsSection.mode);
+    final owner = isInboxOwner(ref.watch(accountProfileProvider).valueOrNull?.role);
+    final assignees = showAssignment ? ref.watch(inboxAssigneesProvider) : const AsyncData<List<InboxAssignee>>([]);
+    final tags = showTags ? ref.watch(inboxTagsProvider) : const AsyncData<List<InboxTag>>([]);
     return SafeArea(
       top: false,
       child: Padding(
@@ -71,7 +83,22 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   color: Theme.of(context).colorScheme.error)),
             ),
             const SizedBox(height: 12),
-            if (conversation.canCollaborate) ...[
+            if (all || widget.section == InboxDetailsSection.customer) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(child: Text(conversationInitials(conversationDisplayName(conversation)))),
+                title: Text(conversationDisplayName(conversation)),
+                subtitle: Text(InboxChannel.label(conversation.channel)),
+              ),
+              if (conversation.phoneNumber.trim().isNotEmpty)
+                ListTile(contentPadding: EdgeInsets.zero, title: const Text('Contact'),
+                  subtitle: SelectableText(conversation.phoneNumber)),
+              if (conversation.assignedUserName?.isNotEmpty == true)
+                ListTile(contentPadding: EdgeInsets.zero, title: const Text('Assigned agent'),
+                  subtitle: Text(conversation.assignedUserName!)),
+              const SizedBox(height: 12),
+            ],
+            if (all && conversation.canCollaborate) ...[
             Text('Status', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             SegmentedButton<int>(
@@ -86,20 +113,25 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             ),
             const SizedBox(height: 22),
             ],
+            if (showMode) ...[
             Text('Conversation mode',
                 style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 1, label: Text('Bot')),
-                ButtonSegment(value: 2, label: Text('Human')),
+              segments: [
+                ButtonSegment(value: 1, label: const Text('AI'), enabled: owner || conversation.mode == 1),
+                const ButtonSegment(value: 2, label: Text('Human')),
               ],
               selected: {conversation.mode},
-              onSelectionChanged: saving ? null : (values) => update(
-                () => repo.updateMode(conversation.id, values.first, channel: conversation.channel, current: conversation)),
+              onSelectionChanged: saving ? null : (values) {
+                if (values.first == conversation.mode || (values.first == 1 && !owner)) return;
+                update(() => repo.updateMode(conversation.id, values.first,
+                  channel: conversation.channel, current: conversation));
+              },
             ),
             const SizedBox(height: 22),
-            if (conversation.canCollaborate) ...[
+            ],
+            if (showAssignment) ...[
             Text('Assigned agent',
                 style: Theme.of(context).textTheme.titleMedium),
             assignees.when(
@@ -126,7 +158,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             ),
             const SizedBox(height: 22),
             ],
-            if (conversation.canTag) ...[
+            if (showTags) ...[
             Text('Tags', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             tags.when(

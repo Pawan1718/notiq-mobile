@@ -1,0 +1,621 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:speech_to_text/speech_to_text.dart' as speech;
+import '../../core/widgets/notiq_page_state.dart';
+import '../../core/realtime/inbox_realtime_service.dart';
+import 'inbox_sync_state.dart';
+import 'inbox_repository.dart';
+import 'inbox_models.dart';
+import 'inbox_details_sheet.dart';
+import 'inbox_media.dart';
+import 'inbox_media_view.dart';
+import 'widgets/conversation_tile.dart';
+import 'widgets/conversation_header.dart';
+import 'widgets/inbox_message_bubble.dart';
+
+class ConversationPage extends ConsumerStatefulWidget {
+  const ConversationPage({
+    super.key, required this.conversationId, required this.title, this.initialConversation,
+  });
+  final int conversationId;
+  final String title;
+  final InboxConversation? initialConversation;
+  @override
+  ConsumerState<ConversationPage> createState() => _ConversationPageState();
+}
+
+class _ConversationPageState extends ConsumerState<ConversationPage> {
+  final controller = TextEditingController();
+  late final InboxSessionCache _sessionCache;
+  bool _replyUnconfirmed = false;
+  bool sending = false;
+  bool uploading = false;
+  InboxAttachment? attachment;
+  final speech.SpeechToText recognizer = speech.SpeechToText();
+  bool dictating = false;
+  bool startingDictation = false;
+  int dictationGeneration = 0;
+  bool markingRead = false;
+  bool updatingConversation = false;
+  bool messageSearchOpen = false;
+  String messageSearch = '';
+  final messageSearchController = TextEditingController();
+  bool loadingOlder = false;
+  String? historyError;
+  final List<InboxMessage> olderMessages = [];
+  InboxHistoryPage? olderPage;
+  Timer? _historyRefreshTimer;
+  String? error;
+  InboxConversation? currentConversation;
+  int get channel => widget.initialConversation?.channel ?? 0;
+  late final ProviderSubscription<AsyncValue<InboxRealtimeEvent>> realtimeSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    currentConversation = widget.initialConversation;
+    _sessionCache = ref.read(inboxSessionCacheProvider);
+    controller.text = _sessionCache.drafts[widget.conversationId] ?? '';
+    controller.addListener(_saveDraft);
+    _replyUnconfirmed = _sessionCache.unconfirmed.contains(widget.conversationId);
+    if ((currentConversation?.unreadCount ?? 0) > 0 && InboxChannel.supported.contains(channel)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) markRead(); });
+    }
+    realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
+      final event = next.valueOrNull;
+      if (event == null || !event.requiresSync || !mounted) return;
+      if (event.conversationId == widget.conversationId && event.updatedConversation != null && currentConversation != null) {
+        final updated = applyInboxConversationUpdate(currentConversation!, event.updatedConversation!);
+        if (updated != null) setState(() => currentConversation = updated);
+      }
+      if (event.conversationId == widget.conversationId && event.messageId != null && event.messageStatus != null) {
+        final index = olderMessages.indexWhere((message) => message.id == event.messageId);
+        if (index >= 0) setState(() => olderMessages[index] = olderMessages[index].withStatus(event.messageStatus));
+      }
+      if (event.conversationId == null ||
+          event.conversationId == widget.conversationId) {
+        _historyRefreshTimer ??= Timer(const Duration(milliseconds: 250), () {
+          _historyRefreshTimer = null;
+          if (mounted) ref.invalidate(inboxHistoryProvider(widget.conversationId));
+        });
+      }
+    });
+  }
+
+  void _saveDraft() {
+    _sessionCache.saveDraft(widget.conversationId, controller.text);
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_saveDraft);
+    _historyRefreshTimer?.cancel();
+    dictationGeneration++;
+    recognizer.cancel();
+    realtimeSubscription.close();
+    controller.dispose();
+    messageSearchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> loadOlder(InboxHistoryPage latest) async {
+    final cursor = (olderPage ?? latest).nextBeforeMessageId;
+    if (loadingOlder || cursor == null) return;
+    setState(() { loadingOlder = true; historyError = null; });
+    try {
+      final next = await ref.read(inboxRepositoryProvider).history(widget.conversationId, beforeMessageId: cursor);
+      if (!mounted) return;
+      if (next.hasMore && (next.nextBeforeMessageId == null || next.nextBeforeMessageId! >= cursor)) {
+        throw const FormatException('Invalid history cursor');
+      }
+      setState(() {
+        final ids = olderMessages.map((message) => message.id).toSet();
+        olderMessages.addAll(next.items.where((message) => ids.add(message.id)));
+        olderPage = next;
+      });
+    } catch (_) {
+      if (mounted) setState(() => historyError = 'Could not load older messages. Retry.');
+    } finally {
+      if (mounted) setState(() => loadingOlder = false);
+    }
+  }
+
+  Future<void> openDetails([InboxDetailsSection section = InboxDetailsSection.all]) async {
+    final conversation = currentConversation;
+    if (conversation == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: .82,
+        child: InboxDetailsSheet(
+          conversation: conversation,
+          section: section,
+          onUpdated: (updated) {
+            if (!mounted) return;
+            setState(() => currentConversation = updated);
+            ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> updateConversationAction(String action) async {
+    final item = currentConversation;
+    if (item == null || updatingConversation || markingRead) return;
+    setState(() { updatingConversation = true; error = null; });
+    try {
+      final repo = ref.read(inboxRepositoryProvider);
+      final updated = switch (action) {
+        'pin' when item.canPin => await repo.setPinned(item.id, !item.isPinned, channel: channel),
+        'status' when item.canCollaborate => await repo.updateStatus(item.id, item.status == 2 ? 1 : 2, channel: channel),
+        _ => throw UnsupportedError('Conversation action unavailable'),
+      };
+      if (!mounted) return;
+      setState(() => currentConversation = updated);
+      ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Could not update conversation. Check access and retry.');
+    } finally {
+      if (mounted) setState(() => updatingConversation = false);
+    }
+  }
+
+  void toggleMessageSearch() {
+    setState(() {
+      messageSearchOpen = !messageSearchOpen;
+      messageSearch = '';
+      messageSearchController.clear();
+    });
+  }
+
+  Future<void> insertQuickReply() async {
+    final replies = await showModalBottomSheet<InboxQuickReply>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Consumer(builder: (context, ref, _) {
+          final result = ref.watch(inboxQuickRepliesProvider);
+          return result.when(
+            loading: () => const NotiqPageState.loading(),
+            error: (_, __) => Center(child: TextButton(
+              onPressed: () => ref.invalidate(inboxQuickRepliesProvider),
+              child: const Text('Retry loading quick replies'),
+            )),
+            data: (items) => ListView(
+              shrinkWrap: true,
+              children: [
+                const ListTile(title: Text('Quick replies')),
+                ...items.map((reply) => ListTile(
+                  title: Text(reply.title),
+                  subtitle: Text(reply.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.pop(context, reply),
+                )),
+                if (items.isEmpty) const ListTile(title: Text('No quick replies yet')),
+              ],
+            ),
+          );
+        }),
+      ),
+    );
+    if (replies == null || !mounted) return;
+    if (controller.text.trim().isNotEmpty) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Replace your draft?'),
+          content: const Text('Your current message will be replaced with this saved reply.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Replace'),
+            ),
+          ],
+        ),
+      );
+      if (replace != true || !mounted) return;
+    }
+    controller.text = replies.body;
+    controller.selection = TextSelection.collapsed(offset: controller.text.length);
+  }
+
+  Future<void> toggleDictation() async {
+    if (startingDictation || sending || currentConversation?.canReply != true) return;
+    if (dictating) { await recognizer.stop(); if (mounted) setState(() => dictating = false); return; }
+    final generation = ++dictationGeneration;
+    setState(() { startingDictation = true; error = null; });
+    try {
+      final available = await recognizer.initialize(
+        onStatus: (status) {
+          if (mounted && (status == 'done' || status == 'notListening')) {
+            setState(() => dictating = false);
+          }
+        },
+        onError: (_) {
+          if (mounted) setState(() { dictating = false; error = 'Voice typing unavailable. Check microphone permission and retry.'; });
+        },
+        options: [speech.SpeechToText.androidNoBluetooth],
+      );
+      if (!mounted || generation != dictationGeneration) return;
+      if (!available) { setState(() => error = 'Voice typing is not available on this device.'); return; }
+      setState(() => dictating = true);
+      await recognizer.listen(
+        onResult: (result) {
+          if (!mounted || generation != dictationGeneration || !result.finalResult ||
+              sending || currentConversation?.canReply != true) {
+            return;
+          }
+          final transcript = result.recognizedWords.trim();
+          if (transcript.isEmpty) return;
+          final value = [controller.text.trimRight(), transcript].where((s) => s.isNotEmpty).join(' ');
+          controller.value = TextEditingValue(text: value,
+            selection: TextSelection.collapsed(offset: value.length));
+        },
+        listenOptions: speech.SpeechListenOptions(partialResults: false,
+          listenMode: speech.ListenMode.dictation, cancelOnError: true),
+      );
+      if (!mounted) { await recognizer.cancel(); return; }
+      setState(() => dictating = recognizer.isListening);
+    } catch (_) {
+      if (mounted) setState(() { dictating = false; error = 'Could not start voice typing.'; });
+    } finally {
+      if (mounted) setState(() => startingDictation = false);
+    }
+  }
+
+  Future<void> showMediaGallery() async {
+    final latest = ref.read(inboxHistoryProvider(widget.conversationId)).valueOrNull;
+    final byId = {for (final m in olderMessages) m.id: m,
+      for (final m in latest?.items ?? <InboxMessage>[]) m.id: m};
+    final items = byId.values.where((m) => m.hasAttachment &&
+      InboxMediaRules.safeUri(m.attachmentUrl) != null).toList()
+      ..sort((a,b) => b.id.compareTo(a.id));
+    await showModalBottomSheet<void>(context: context, isScrollControlled: true,
+      showDragHandle: true, builder: (context) => SafeArea(child: FractionallySizedBox(
+        heightFactor: .8, child: Column(children: [
+          const ListTile(title: Text('Media & documents'),
+            subtitle: Text('Attachments in loaded messages. Load older messages to see more.')),
+          Expanded(child: items.isEmpty ? const Center(child: Text('No attachments found.')) :
+            ListView.separated(itemCount: items.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) => ListTile(
+                title: InboxMediaView(key: ValueKey(items[index].id), message: items[index],
+                  foreground: Theme.of(context).colorScheme.onSurface),
+                subtitle: Text(items[index].attachmentName),
+              ))),
+        ]))));
+  }
+
+  Future<void> openAttachmentMenu() async {
+    final extensions = await showModalBottomSheet<List<String>>(context: context,
+      showDragHandle: true, builder: (context) => SafeArea(child: Column(
+        mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.description_outlined), title: const Text('Document'),
+            onTap: () => Navigator.pop(context, <String>['pdf', 'docx'])),
+          ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Photos and videos'),
+            onTap: () => Navigator.pop(context, <String>['jpg', 'jpeg', 'png', 'mp4'])),
+          ListTile(leading: const Icon(Icons.music_note_outlined), title: const Text('Audio file'),
+            onTap: () => Navigator.pop(context, <String>['mp3', 'ogg'])),
+        ])));
+    if (mounted && extensions != null) await chooseAttachment(extensions);
+  }
+
+  Future<void> chooseAttachment(List<String> extensions) async {
+    if (uploading || sending || channel != InboxChannel.whatsapp || currentConversation?.canReply != true) return;
+    setState(() { uploading = true; error = null; });
+    try {
+      final selection = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: extensions,
+        withReadStream: true, withData: false,
+      );
+      if (!mounted || selection == null || selection.files.isEmpty) return;
+      final file = selection.files.single;
+      final validation = InboxMediaRules.validateFile(file.name, file.size);
+      if (validation != null) { setState(() => error = validation); return; }
+      final stream = file.readStream;
+      if (stream == null) { setState(() => error = 'Cannot read selected file.'); return; }
+      final bytes = <int>[];
+      await for (final chunk in stream) {
+        if (!mounted) return;
+        if (bytes.length + chunk.length > file.size) throw const FormatException('File size changed');
+        bytes.addAll(chunk);
+      }
+      if (!mounted) return;
+      if (bytes.length != file.size) throw const FormatException('Incomplete file');
+      final uploaded = await ref.read(inboxRepositoryProvider).uploadAttachment(file.name, bytes);
+      if (mounted) setState(() => attachment = uploaded);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Attachment upload failed. Please retry.');
+    } finally {
+      if (mounted) setState(() => uploading = false);
+    }
+  }
+
+  Future<void> sendReply() async {
+    final body = controller.text.trim();
+    if ((body.isEmpty && attachment == null) || sending || uploading || dictating || startingDictation || currentConversation?.canReply != true) return;
+    if (channel == InboxChannel.whatsapp) {
+      final validation = InboxMediaRules.validateBody(body, attachment?.mime);
+      if (validation != null) { setState(() => error = validation); return; }
+    }
+    if (_replyUnconfirmed) {
+      setState(() => error = 'Previous reply was not confirmed. Check the conversation and acknowledge before resending.');
+      return;
+    }
+    setState(() { sending = true; error = null; });
+    // Mark before the request so leaving the chat during a send cannot cause a blind retry.
+    _sessionCache.unconfirmed.add(widget.conversationId);
+    try {
+      await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body, channel: channel, attachment: attachment);
+      _sessionCache.unconfirmed.remove(widget.conversationId);
+      _sessionCache.saveDraft(widget.conversationId, '');
+      if (!mounted) return;
+      controller.clear();
+      setState(() => attachment = null);
+      ref.invalidate(inboxHistoryProvider(widget.conversationId));
+      ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
+    } catch (_) {
+      if (mounted) setState(() { _replyUnconfirmed = true; error = 'Reply not confirmed. Check messages before trying again.'; });
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
+  Future<void> markRead() async {
+    if (markingRead) return;
+    setState(() { markingRead = true; error = null; });
+    try {
+      final updated = await ref.read(inboxRepositoryProvider).markRead(widget.conversationId, channel: channel);
+      if (!mounted) return;
+      setState(() => currentConversation = updated);
+      ref.invalidate(inboxFilteredProvider);
+      ref.invalidate(inboxUnreadCountsProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Marked as read')),
+        );
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = 'Could not mark as read.');
+    } finally {
+      if (mounted) setState(() => markingRead = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
+    ref.listen(inboxHistoryProvider(widget.conversationId), (_, next) {
+      final data = next.asData?.value;
+      if (data != null) _sessionCache.saveHistory(widget.conversationId, data);
+    });
+    if (messages.asData != null) _sessionCache.saveHistory(widget.conversationId, messages.asData!.value);
+    final cached = _sessionCache.histories[widget.conversationId];
+    final visible = messages.valueOrNull ?? cached;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: 56,
+        titleSpacing: 0,
+        leading: const BackButton(),
+        title: ConversationHeader(
+          name: currentConversation == null ? widget.title : conversationDisplayName(currentConversation!),
+          channel: channel,
+          mode: currentConversation?.mode,
+          onTap: currentConversation == null ? null : () => openDetails(InboxDetailsSection.customer),
+        ),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Conversation actions',
+            onSelected: (action) {
+              switch (action) {
+                case 'customer': openDetails(InboxDetailsSection.customer); break;
+                case 'details': openDetails(); break;
+                case 'search': toggleMessageSearch(); break;
+                case 'media': showMediaGallery(); break;
+                case 'assignment': openDetails(InboxDetailsSection.assignment); break;
+                case 'mode': openDetails(InboxDetailsSection.mode); break;
+                case 'tags': openDetails(InboxDetailsSection.tags); break;
+                case 'read': markRead(); break;
+                case 'pin':
+                case 'status': updateConversationAction(action); break;
+                case 'refresh': ref.invalidate(inboxHistoryProvider(widget.conversationId)); break;
+              }
+            },
+            itemBuilder: (_) => [
+              if (currentConversation != null)
+                const PopupMenuItem(value: 'customer', child: Text('Customer details')),
+              const PopupMenuItem(value: 'search', child: Text('Search conversation')),
+              const PopupMenuItem(value: 'media', child: Text('Media & documents')),
+              if (currentConversation?.canCollaborate == true)
+                PopupMenuItem(value: 'assignment', enabled: !updatingConversation && !markingRead, child: const Text('Assign conversation')),
+              if (currentConversation?.canCollaborate == true)
+                PopupMenuItem(value: 'details', enabled: !updatingConversation && !markingRead, child: const Text('Conversation details')),
+              if (currentConversation != null && InboxChannel.supported.contains(channel))
+                PopupMenuItem(value: 'mode', enabled: !updatingConversation && !markingRead, child: const Text('AI / Human mode')),
+              if (currentConversation?.canTag == true)
+                PopupMenuItem(value: 'tags', enabled: !updatingConversation && !markingRead, child: const Text('Manage tags')),
+              if ((currentConversation?.unreadCount ?? 0) > 0 && InboxChannel.supported.contains(channel))
+                PopupMenuItem(value: 'read', enabled: !markingRead && !updatingConversation, child: const Text('Mark as read')),
+              if (currentConversation?.canPin == true)
+                PopupMenuItem(value: 'pin', enabled: !updatingConversation && !markingRead,
+                  child: Text(currentConversation!.isPinned ? 'Unpin' : 'Pin')),
+              if (currentConversation?.canCollaborate == true)
+                PopupMenuItem(value: 'status', enabled: !updatingConversation && !markingRead,
+                  child: Text(currentConversation!.status == 2 ? 'Reopen conversation' : 'Resolve conversation')),
+              const PopupMenuItem(value: 'refresh', child: Text('Refresh messages')),
+            ],
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(children: [
+          const InboxConnectionNotice(),
+          if (updatingConversation) const LinearProgressIndicator(),
+          if (messageSearchOpen) Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: TextField(
+              controller: messageSearchController,
+              autofocus: true,
+              onChanged: (value) => setState(() => messageSearch = value.trim().toLowerCase()),
+              decoration: InputDecoration(
+                hintText: 'Search loaded messages', isDense: true,
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: IconButton(tooltip: 'Close search', icon: const Icon(Icons.close), onPressed: toggleMessageSearch),
+              ),
+            ),
+          ),
+          if (messages.hasError && visible != null)
+            InboxStaleNotice(onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
+          if (_replyUnconfirmed) MaterialBanner(
+            content: const Text('Previous reply unconfirmed. Refresh and check for duplicates before resending.'),
+            actions: [TextButton(onPressed: () async {
+              try {
+                await ref.refresh(inboxHistoryProvider(widget.conversationId).future);
+                if (!mounted) return;
+                final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+                  title: const Text('Allow another send?'),
+                  content: const Text('Check that your earlier reply was not already sent. Resending can create duplicates.'),
+                  actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                    TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('I checked'))],
+                ));
+                if (confirmed == true && mounted) setState(() {
+                  _sessionCache.unconfirmed.remove(widget.conversationId);
+                  _replyUnconfirmed = false;
+                });
+              } catch (_) { if (mounted) setState(() => error = 'Could not refresh messages. Try again.'); }
+            }, child: const Text('Check & unlock'))],
+          ),
+          if (currentConversation != null &&
+              (currentConversation!.status != 1 || currentConversation!.assignedUserName?.isNotEmpty == true))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+              child: Text([
+                if (currentConversation!.status == 2) 'Resolved',
+                if (currentConversation!.status == 3) 'Pending',
+                if (currentConversation!.assignedUserName?.isNotEmpty == true) currentConversation!.assignedUserName!,
+              ].join(' · '), style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          if (currentConversation?.mode == 1)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Text('AI mode is active. Switch to Human in the conversation menu to reply.',
+                style: theme.textTheme.bodySmall),
+            ),
+          if (error != null)
+            MaterialBanner(
+              content: Text(error!),
+              leading: Icon(Icons.error_outline, color: colors.error),
+              actions: [TextButton(
+                onPressed: () => setState(() => error = null),
+                child: const Text('Dismiss'),
+              )],
+            ),
+          Expanded(child: (visible == null ? messages : AsyncData(visible)).when(
+            loading: () => const NotiqPageState.loading(),
+            error: (_, __) => NotiqPageState.error(title: 'Messages could not be loaded', onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
+            data: (latest) {
+              final byId = {for (final item in olderMessages) item.id: item,
+                for (final item in latest.items) item.id: item};
+              final items = byId.values.where((message) => !messageSearchOpen || messageSearch.isEmpty ||
+                  message.content.toLowerCase().contains(messageSearch) ||
+                  (message.quotedMessage?.preview.toLowerCase().contains(messageSearch) ?? false))
+                  .toList()..sort((a,b) => a.id.compareTo(b.id));
+              final more = (olderPage ?? latest).hasMore;
+              if (items.isEmpty && !more) return NotiqPageState.empty(title: messageSearchOpen ? 'No matching loaded messages' : 'No messages yet', icon: Icons.chat_bubble_outline);
+              return ColoredBox(
+                color: colors.surfaceContainerLow,
+                child: ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                    itemCount: items.length + (more ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (more && index == 0) {
+                        return TextButton(
+                          onPressed: loadingOlder ? null : () => loadOlder(latest),
+                          child: Text(loadingOlder ? 'Loading older messages…' : historyError ?? 'Load older messages'),
+                        );
+                      }
+                      final message = items[index - (more ? 1 : 0)];
+                      return InboxMessageBubble(key: ValueKey(message.id), message: message);
+                    },
+                  ),
+              );
+            },
+          )),
+          if (uploading) const LinearProgressIndicator(),
+          if (attachment != null)
+            ListTile(
+              leading: const Icon(Icons.attach_file),
+              title: Text(attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${(attachment!.size / InboxMediaRules.mb).toStringAsFixed(2)} MB · Ready to send'),
+              trailing: IconButton(
+                tooltip: 'Remove attachment',
+                onPressed: sending || uploading ? null : () => setState(() => attachment = null),
+                icon: const Icon(Icons.close),
+              ),
+            ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              border: Border(top: BorderSide(color: theme.dividerColor)),
+            ),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+              if (channel == InboxChannel.whatsapp) IconButton(
+                tooltip: 'Attach file',
+                onPressed: sending || uploading || currentConversation?.canReply != true ? null : openAttachmentMenu,
+                icon: const Icon(Icons.attach_file_rounded),
+              ),
+              IconButton(
+                tooltip: 'Quick replies',
+                onPressed: sending || currentConversation?.canReply != true ? null : insertQuickReply,
+                icon: const Icon(Icons.bolt_outlined),
+              ),
+              const Spacer(),
+              IconButton(tooltip: dictating ? 'Stop voice typing' : 'Start voice typing', onPressed: sending || startingDictation || currentConversation?.canReply != true ? null : toggleDictation, icon: Icon(dictating ? Icons.mic : Icons.mic_none, color: dictating ? colors.error : null)),
+              ]),
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(child: TextField(
+                controller: controller,
+                enabled: !sending && currentConversation?.canReply == true,
+                minLines: 1,
+                maxLines: 4,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  hintText: currentConversation?.canReply == true
+                      ? 'Write a reply...' : 'Switch to Human mode to reply',
+                  isDense: true,
+
+                ),
+              )),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                tooltip: 'Send reply',
+                onPressed: _replyUnconfirmed || sending || uploading || dictating || startingDictation || currentConversation?.canReply != true ? null : sendReply,
+                icon: sending
+                    ? SizedBox(width: 18, height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2,
+                            color: colors.onPrimary))
+                    : const Icon(Icons.send_rounded),
+              ),
+            ]),]),
+          ),
+        ]),
+      ),
+    );
+  }
+}

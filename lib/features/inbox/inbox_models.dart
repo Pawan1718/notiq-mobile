@@ -85,29 +85,68 @@ class InboxPageResult {
   }
 }
 
+class InboxQuotedMessage {
+  const InboxQuotedMessage({required this.messageId, required this.label,
+    required this.preview, required this.isCampaign});
+  final int? messageId;
+  final String label, preview;
+  final bool isCampaign;
+  static InboxQuotedMessage? parse(Object? raw, {bool campaign = false}) {
+    if (raw is! Map) return null;
+    return InboxQuotedMessage(
+      messageId: int.tryParse('${raw['messageId']}'),
+      label: (raw['label'] ?? raw['name'] ?? '').toString(),
+      preview: (raw['preview'] ?? '').toString(),
+      isCampaign: campaign || raw['isCampaign'] == true,
+    );
+  }
+}
+
 class InboxMessage {
-  const InboxMessage(
-      {required this.id, required this.content, required this.direction, this.createdAt, this.status, this.messageType = '', this.hasAttachment = false,
-        this.attachmentName = '', this.attachmentUrl = '', this.attachmentMimeType = ''});
+  const InboxMessage({
+    required this.id, required this.content, required this.direction,
+    this.createdAt, this.status, this.messageType = '', this.hasAttachment = false,
+    this.attachmentName = '', this.attachmentUrl = '', this.attachmentMimeType = '',
+    this.senderType, this.replyAgentName = '', this.quotedMessage,
+    this.campaignName = '', this.campaignHeader = '', this.campaignFooter = '',
+    this.campaignButtons = const [], this.campaignSentAtUtc,
+    this.campaignDeliveredAtUtc, this.campaignReadAtUtc,
+  });
   final int id;
   final String content;
-  final Object? direction;
+  final Object? direction, status, senderType;
   final DateTime? createdAt;
-  final Object? status;
   final String messageType;
   final bool hasAttachment;
   final String attachmentName, attachmentUrl, attachmentMimeType;
+  final String replyAgentName, campaignName, campaignHeader, campaignFooter;
+  final InboxQuotedMessage? quotedMessage;
+  final List<String> campaignButtons;
+  final DateTime? campaignSentAtUtc, campaignDeliveredAtUtc, campaignReadAtUtc;
+  bool get outbound => const ['2', 'outbound'].contains(direction.toString().toLowerCase());
+  bool get isCampaign => messageType.toLowerCase() == 'campaign';
+  String? get senderLabel {
+    if (isCampaign) return campaignName.isEmpty ? 'Campaign' : 'Campaign · $campaignName';
+    return switch (senderType.toString().toLowerCase()) {
+      '2' || 'bot' => 'AI Assistant',
+      '3' || 'agent' => replyAgentName.trim().isEmpty ? 'Human agent' : replyAgentName,
+      '4' || 'system' => 'System',
+      _ => null,
+    };
+  }
   InboxMessage withStatus(Object? value) => InboxMessage(
     id: id, content: content, direction: direction, createdAt: createdAt,
     status: value, messageType: messageType, hasAttachment: hasAttachment,
     attachmentName: attachmentName, attachmentUrl: attachmentUrl,
-    attachmentMimeType: attachmentMimeType,
+    attachmentMimeType: attachmentMimeType, senderType: senderType,
+    replyAgentName: replyAgentName, quotedMessage: quotedMessage,
+    campaignName: campaignName, campaignHeader: campaignHeader, campaignFooter: campaignFooter,
+    campaignButtons: campaignButtons, campaignSentAtUtc: campaignSentAtUtc,
+    campaignDeliveredAtUtc: campaignDeliveredAtUtc, campaignReadAtUtc: campaignReadAtUtc,
   );
 
   factory InboxMessage.fromJson(Object? data) {
-    if (data is! Map<String, dynamic>) {
-      throw const FormatException('Invalid message');
-    }
+    if (data is! Map<String, dynamic>) throw const FormatException('Invalid message');
     return InboxMessage(
       id: (data['id'] as num).toInt(),
       content: data['content']?.toString() ?? '',
@@ -119,6 +158,20 @@ class InboxMessage {
       attachmentName: data['attachmentName']?.toString() ?? '',
       attachmentUrl: data['attachmentUrl']?.toString() ?? '',
       attachmentMimeType: data['attachmentMimeType']?.toString() ?? '',
+      senderType: data['senderType'],
+      replyAgentName: data['replyAgentName']?.toString() ?? '',
+      quotedMessage: InboxQuotedMessage.parse(data['quotedMessage']) ??
+          InboxQuotedMessage.parse(data['quotedCampaign'], campaign: true),
+      campaignName: data['campaignName']?.toString() ?? '',
+      campaignHeader: data['campaignHeader']?.toString() ?? '',
+      campaignFooter: data['campaignFooter']?.toString() ?? '',
+      campaignButtons: data['campaignButtons'] is List ? [
+        for (final item in data['campaignButtons'] as List)
+          if (item is Map && (item['label']?.toString().trim().isNotEmpty ?? false)) item['label'].toString(),
+      ] : const [],
+      campaignSentAtUtc: DateTime.tryParse(data['campaignSentAtUtc']?.toString() ?? ''),
+      campaignDeliveredAtUtc: DateTime.tryParse(data['campaignDeliveredAtUtc']?.toString() ?? ''),
+      campaignReadAtUtc: DateTime.tryParse(data['campaignReadAtUtc']?.toString() ?? ''),
     );
   }
 }
