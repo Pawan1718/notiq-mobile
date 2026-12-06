@@ -5,6 +5,7 @@ import 'inbox_repository.dart';
 import 'inbox_channel_availability.dart';
 import '../../core/auth/auth_controller.dart';
 import 'widgets/conversation_tile.dart';
+import 'widgets/channel_badge.dart';
 import '../contacts/contact_repository.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 
@@ -151,7 +152,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             if (all || widget.section == InboxDetailsSection.customer) ...[
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: CircleAvatar(child: Text(conversationInitials(conversationDisplayName(conversation)))),
+                leading: ChannelAvatar(initials: conversationInitials(conversationDisplayName(conversation)), channel: conversation.channel),
                 title: Text(conversationDisplayName(conversation)),
                 subtitle: Text(InboxChannel.label(conversation.channel)),
               ),

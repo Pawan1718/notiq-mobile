@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../inbox_models.dart';
+import 'channel_badge.dart';
 
 String conversationDisplayName(InboxConversation item) {
   final name = item.contactName.trim();
@@ -78,23 +79,8 @@ class ConversationTile extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         child: Row(children: [
-          SizedBox(
-            width: compact ? 40 : 48, height: compact ? 40 : 48,
-            child: Stack(children: [
-              CircleAvatar(radius: compact ? 19 : 23, backgroundColor: colors.primaryContainer,
-                child: Text(conversationInitials(name), maxLines: 1,
-                  style: TextStyle(color: colors.onPrimaryContainer, fontWeight: FontWeight.w600))),
-              Positioned(right: 0, bottom: 0, child: Semantics(
-                label: InboxChannel.label(item.channel),
-                child: Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(color: colors.surface,
-                    shape: BoxShape.circle, border: Border.all(color: colors.outlineVariant)),
-                  child: Icon(channelGlyph(item.channel), size: 13, color: colors.primary),
-                ),
-              )),
-            ]),
-          ),
+          ChannelAvatar(initials: conversationInitials(name), channel: item.channel,
+            size: compact ? 40 : 48, badgeSize: compact ? 18 : 20),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
