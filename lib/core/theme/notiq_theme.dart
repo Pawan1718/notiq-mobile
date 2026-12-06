@@ -21,10 +21,27 @@ class NotiqTheme {
   static const warning = Color(0xFFF59E0B);
   static const danger = Color(0xFFDC2626);
   static const info = Color(0xFF0284C7);
-  static Color outgoingBubble(ColorScheme s) => s.brightness == Brightness.dark ? const Color(0xFF302951) : const Color(0xFFEEEAFE);
+  static Color outgoingBubble(ColorScheme s) => s.brightness == Brightness.dark ? const Color(0xFF352D49) : const Color(0xFFECE7FA);
   static Color outgoingText(ColorScheme s) => s.brightness == Brightness.dark ? const Color(0xFFF6F3FF) : s.onSurface;
   static Color readReceipt(ColorScheme s) => s.brightness == Brightness.dark ? const Color(0xFF78E2D3) : const Color(0xFF006F64);
-  static Color incomingBubble(ColorScheme s) => s.brightness == Brightness.dark ? s.surfaceContainerLow : s.surface;
+  static Color incomingBubble(ColorScheme s) => s.brightness == Brightness.dark ? const Color(0xFF292624) : Colors.white;
+
+  static ThemeData conversation(ThemeData base) {
+    final isDark = base.brightness == Brightness.dark;
+    final background = isDark ? const Color(0xFF1D1B1A) : const Color(0xFFF6F3EF);
+    final chrome = isDark ? const Color(0xFF171615) : const Color(0xFFFCFAF7);
+    return base.copyWith(
+      scaffoldBackgroundColor: background,
+      appBarTheme: base.appBarTheme.copyWith(backgroundColor: chrome),
+      colorScheme: base.colorScheme.copyWith(
+        surface: chrome,
+        surfaceContainerLow: background,
+        surfaceContainerHighest: isDark ? const Color(0xFF332F2D) : const Color(0xFFECE6E1),
+        onSurfaceVariant: isDark ? const Color(0xFFB6ADA7) : const Color(0xFF675F5B),
+        outlineVariant: isDark ? const Color(0xFF3C3633) : const Color(0xFFE3DCD6),
+      ),
+    );
+  }
 
   static ThemeData light() => _build(Brightness.light);
   static ThemeData darkTheme() => _build(Brightness.dark);

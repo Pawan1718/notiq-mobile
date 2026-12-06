@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart' as speech;
 import '../../core/widgets/notiq_page_state.dart';
+import '../../core/theme/notiq_theme.dart';
 import '../../core/api/api_response.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 import 'inbox_sync_state.dart';
@@ -787,9 +788,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     final syncStatus = visible == null ? null
         : messages.hasError ? 'Showing last synced messages'
         : livePaused ? 'Live updates paused' : null;
-    final theme = Theme.of(context);
+    final theme = NotiqTheme.conversation(Theme.of(context));
     final colors = theme.colorScheme;
-    return Scaffold(
+    final page = Scaffold(
       appBar: AppBar(
         toolbarHeight: (56 + (MediaQuery.textScalerOf(context).scale(14) / 14 - 1).clamp(0.0, 1.0) * 24).toDouble(),
         titleSpacing: 0,
@@ -1001,5 +1002,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         ]),
       ),
     );
+    return Theme(data: theme, child: page);
   }
 }
