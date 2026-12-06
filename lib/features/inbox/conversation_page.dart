@@ -900,15 +900,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               finally { if (mounted) setState(() => _checkingReply = false); }
             }, child: Text(_checkingReply ? 'Checking…' : 'Check & unlock'))],
           ),
-          if (currentConversation != null &&
-              (currentConversation!.status != 1 || currentConversation!.assignedUserName?.isNotEmpty == true))
+          if (currentConversation?.status case 2 || 3)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-              child: Text([
-                if (currentConversation!.status == 2) 'Resolved',
-                if (currentConversation!.status == 3) 'Pending',
-                if (currentConversation!.assignedUserName?.isNotEmpty == true) currentConversation!.assignedUserName!,
-              ].join(' · '), style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(currentConversation!.status == 2 ? 'Resolved' : 'Pending',
+                style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           if (currentConversation?.mode == 1)
             Padding(

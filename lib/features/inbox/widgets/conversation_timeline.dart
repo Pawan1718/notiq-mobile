@@ -263,10 +263,14 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
           ),
         ),
         if (_away && !widget.searching)
-          Positioned(right: 12, bottom: 8, child: FilledButton.tonalIcon(
+          Positioned(right: 12, bottom: 8, child: IconButton.filledTonal(
             onPressed: _goLatest,
+            tooltip: switch (_newCount) {
+              0 => 'Jump to latest message',
+              1 => 'Jump to latest message, 1 new message',
+              _ => 'Jump to latest message, $_newCount new messages',
+            },
             icon: const Icon(Icons.keyboard_arrow_down),
-            label: Text(_newCount > 0 ? '$_newCount new' : 'Latest'),
           )),
       ]),
     );
