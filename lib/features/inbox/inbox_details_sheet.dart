@@ -18,11 +18,17 @@ class InboxDetailsSheet extends ConsumerStatefulWidget {
     required this.conversation,
     required this.onUpdated,
     this.section = InboxDetailsSection.all,
+    this.fullPage = false,
+    this.onOpenMedia,
+    this.onOpenTimeline,
   });
 
   final InboxConversation conversation;
   final ValueChanged<InboxConversation> onUpdated;
   final InboxDetailsSection section;
+  final bool fullPage;
+  final VoidCallback? onOpenMedia;
+  final VoidCallback? onOpenTimeline;
 
   @override
   ConsumerState<InboxDetailsSheet> createState() => _InboxDetailsSheetState();
@@ -98,7 +104,14 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
   @override
   Widget build(BuildContext context) {
     final repo = ref.read(inboxRepositoryProvider);
+    final theme = Theme.of(context);
     final all = widget.section == InboxDetailsSection.all;
+    Widget sectionHeading(String title) => Padding(
+      padding: const EdgeInsets.only(top: 20, bottom: 8),
+      child: Text(title, style: theme.textTheme.titleMedium?.copyWith(
+        fontWeight: FontWeight.w700,
+      )),
+    );
     final showAssignment = conversation.canCollaborate && (all || widget.section == InboxDetailsSection.assignment);
     final showTags = conversation.canTag && (all || widget.section == InboxDetailsSection.tags);
     final showMode = InboxChannel.supported.contains(conversation.channel) && (all || widget.section == InboxDetailsSection.mode);
@@ -132,9 +145,9 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
         child: ListView(
-          shrinkWrap: true,
+          shrinkWrap: !widget.fullPage,
           children: [
-            Row(children: [
+            if (!widget.fullPage) Row(children: [
               Expanded(child: Text('Conversation details',
                   style: Theme.of(context).textTheme.titleLarge)),
               IconButton(
@@ -150,16 +163,40 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             ),
             const SizedBox(height: 12),
             if (all || widget.section == InboxDetailsSection.customer) ...[
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: ChannelAvatar(initials: conversationInitials(conversationDisplayName(conversation)), channel: conversation.channel),
-                title: Text(conversationDisplayName(conversation)),
-                subtitle: Text(InboxChannel.label(conversation.channel)),
-              ),
+              if (widget.fullPage)
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(children: [
+                      ChannelAvatar(
+                        initials: conversationInitials(conversationDisplayName(conversation)),
+                        channel: conversation.channel,
+                        size: 72,
+                        badgeSize: 24,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(conversationDisplayName(conversation),
+                        textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
+                      Text(InboxChannel.label(conversation.channel),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant)),
+                    ]),
+                  ),
+                )
+              else
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: ChannelAvatar(initials: conversationInitials(conversationDisplayName(conversation)), channel: conversation.channel),
+                  title: Text(conversationDisplayName(conversation)),
+                  subtitle: Text(InboxChannel.label(conversation.channel)),
+                ),
+              if (widget.fullPage && (conversation.phoneNumber.trim().isNotEmpty || profile != null))
+                sectionHeading('Contact information'),
               if (conversation.phoneNumber.trim().isNotEmpty)
                 ListTile(contentPadding: EdgeInsets.zero, title: const Text('Contact'),
                   subtitle: SelectableText(conversation.phoneNumber)),
-              if (conversation.assignedUserName?.isNotEmpty == true)
+              if (!widget.fullPage && conversation.assignedUserName?.isNotEmpty == true)
                 ListTile(contentPadding: EdgeInsets.zero, title: const Text('Assigned agent'),
                   subtitle: Text(conversation.assignedUserName!)),
               if (profile != null) profile.when(
@@ -180,8 +217,24 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                     subtitle: Text('WhatsApp: ${item.whatsappAllowed ? 'Allowed' : 'Not allowed'}\nSMS: ${item.smsAllowed ? 'Allowed' : 'Not allowed'}\nEmail: ${item.emailAllowed ? 'Allowed' : 'Not allowed'}')),
                 ]),
               ),
+              if (widget.onOpenMedia != null || widget.onOpenTimeline != null)
+                sectionHeading('Chat activity'),
+              if (widget.onOpenMedia != null)
+                ListTile(contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.perm_media_outlined),
+                  title: const Text('Media & documents'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: saving ? null : widget.onOpenMedia),
+              if (widget.onOpenTimeline != null)
+                ListTile(contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.history),
+                  title: const Text('Customer timeline'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: saving ? null : widget.onOpenTimeline),
               const SizedBox(height: 12),
             ],
+            if (widget.fullPage && (showAssignment || showMode))
+              sectionHeading('Conversation settings'),
             if (all && conversation.canCollaborate) ...[
             Text('Status', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
@@ -248,6 +301,8 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             ],
             if (showAssignment && userId != null && userId > 0 && conversation.assignedUserId != userId)
               OutlinedButton(onPressed: saving ? null : () => update(() => repo.updateAssignment(conversation.id, userId, channel: conversation.channel)), child: const Text('Assign to me')),
+            if (widget.fullPage && (showTags || showNotes))
+              sectionHeading('Workspace'),
             if (showTags) ...[
             Row(children: [Expanded(child: Text('Tags', style: Theme.of(context).textTheme.titleMedium)),
               TextButton.icon(onPressed: saving ? null : createTag, icon: const Icon(Icons.add), label: const Text('New tag'))]),

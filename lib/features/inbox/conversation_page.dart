@@ -356,27 +356,49 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   bool get _canReplyAsCurrentUser => currentConversation?.canReplyAs(ref.read(accountProfileProvider).valueOrNull?.userId) == true;
   bool get _assignedElsewhere => currentConversation?.assignedToAnother(ref.read(accountProfileProvider).valueOrNull?.userId) == true;
 
+  final _actionsMenu = GlobalKey<PopupMenuButtonState<String>>();
+  bool _showMoreActions = false;
+
   Future<void> openDetails([InboxDetailsSection section = InboxDetailsSection.all]) async {
     final conversation = currentConversation;
     if (conversation == null || sending || uploading || dictating || startingDictation) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: .82,
-        child: InboxDetailsSheet(
-          conversation: conversation,
-          section: section,
-          onUpdated: (updated) {
-            if (!mounted) return;
-            setState(() { currentConversation = updated; _conversationRevision++; });
-            ref.invalidate(inboxFilteredProvider);
-      ref.invalidate(inboxUnreadCountsProvider);
-          },
-        ),
-      ),
+    final fullPage = section == InboxDetailsSection.all;
+    final details = InboxDetailsSheet(
+      conversation: conversation,
+      section: section,
+      fullPage: fullPage,
+      onOpenMedia: fullPage ? showMediaGallery : null,
+      onOpenTimeline: fullPage ? openCustomerTimeline : null,
+      onUpdated: (updated) {
+        if (!mounted) return;
+        setState(() { currentConversation = updated; _conversationRevision++; });
+        ref.invalidate(inboxFilteredProvider);
+        ref.invalidate(inboxUnreadCountsProvider);
+      },
     );
+    if (fullPage) {
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (context) => Theme(
+          data: NotiqTheme.conversation(Theme.of(context)),
+          child: Scaffold(
+            appBar: AppBar(title: const Text('Customer details')),
+            body: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: details,
+              ),
+            ),
+          ),
+        ),
+      ));
+    } else {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => FractionallySizedBox(heightFactor: .82, child: details),
+      );
+    }
   }
 
   Future<void> updateConversationAction(String action) async {
@@ -800,24 +822,27 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
           name: currentConversation == null ? widget.title : conversationDisplayName(currentConversation!),
           channel: channel,
           mode: currentConversation?.mode,
-          onTap: currentConversation == null ? null : () => openDetails(InboxDetailsSection.customer),
+          onTap: currentConversation == null ? null : () => openDetails(),
         ),
         actions: [
           PopupMenuButton<String>(
+            key: _actionsMenu,
             tooltip: syncStatus ?? 'Conversation actions',
             icon: InboxActionsIcon(hasSyncStatus: syncStatus != null),
             offset: const Offset(0, 8),
+            constraints: const BoxConstraints.tightFor(width: 248),
+            popUpAnimationStyle: AnimationStyle.noAnimation,
+            onCanceled: () => _showMoreActions = false,
             onSelected: (action) {
+              _showMoreActions = action == 'more';
+              if (action == 'more' || action == 'back') {
+                _actionsMenu.currentState?.showButtonMenu();
+                return;
+              }
               switch (action) {
-                case 'customer': openDetails(InboxDetailsSection.customer); break;
-                case 'details': openDetails(); break;
                 case 'search': toggleMessageSearch(); break;
-                case 'media': showMediaGallery(); break;
                 case 'assignment': openDetails(InboxDetailsSection.assignment); break;
                 case 'mode': openDetails(InboxDetailsSection.mode); break;
-                case 'tags': openDetails(InboxDetailsSection.tags); break;
-                case 'notes': openDetails(InboxDetailsSection.notes); break;
-                case 'timeline': openCustomerTimeline(); break;
                 case 'assist': openAiAssist(); break;
                 case 'read': markRead(); break;
                 case 'pin':
@@ -828,37 +853,45 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                   break;
               }
             },
-            itemBuilder: (_) => [
-              if (syncStatus != null)
-                PopupMenuItem<String>(enabled: false, child: Text(syncStatus)),
-              if (currentConversation != null)
-                const PopupMenuItem(value: 'customer', child: Text('Customer details')),
-              const PopupMenuItem(value: 'search', child: Text('Search conversation')),
-              const PopupMenuItem(value: 'media', child: Text('Media & documents')),
-              if (currentConversation != null)
-                const PopupMenuItem(value: 'timeline', child: Text('Customer timeline')),
-              if (currentConversation?.canUseNotes == true)
-                PopupMenuItem(value: 'notes', enabled: !updatingConversation && !sending && !uploading, child: const Text('Internal notes')),
-              if (currentConversation?.canAssist == true)
-                PopupMenuItem(value: 'assist', enabled: !updatingConversation && !sending && !uploading && !_replyUnconfirmed, child: const Text('AI assistance')),
-              if (currentConversation?.canCollaborate == true)
-                PopupMenuItem(value: 'assignment', enabled: !updatingConversation && !markingRead, child: const Text('Assign conversation')),
-              if (currentConversation?.canCollaborate == true)
-                PopupMenuItem(value: 'details', enabled: !updatingConversation && !markingRead, child: const Text('Conversation details')),
-              if (currentConversation != null && InboxChannel.supported.contains(channel))
-                PopupMenuItem(value: 'mode', enabled: !updatingConversation && !markingRead, child: const Text('AI / Human mode')),
-              if (currentConversation?.canTag == true)
-                PopupMenuItem(value: 'tags', enabled: !updatingConversation && !markingRead, child: const Text('Manage tags')),
-              if ((currentConversation?.unreadCount ?? 0) > 0 && InboxChannel.supported.contains(channel))
-                PopupMenuItem(value: 'read', enabled: !markingRead && !updatingConversation, child: const Text('Mark as read')),
-              if (currentConversation?.canPin == true)
-                PopupMenuItem(value: 'pin', enabled: !updatingConversation && !markingRead,
-                  child: Text(currentConversation!.isPinned ? 'Unpin' : 'Pin')),
-              if (currentConversation?.canCollaborate == true)
-                PopupMenuItem(value: 'status', enabled: !updatingConversation && !markingRead,
-                  child: Text(currentConversation!.status == 2 ? 'Reopen conversation' : 'Resolve conversation')),
-              const PopupMenuItem(value: 'refresh', child: Text('Refresh messages')),
-            ],
+            itemBuilder: (_) {
+              final conversation = currentConversation;
+              final canUpdate = !updatingConversation && !markingRead;
+              final supported = InboxChannel.supported.contains(channel);
+              if (_showMoreActions) {
+                return [
+                  const PopupMenuItem(value: 'back',
+                    child: ListTile(contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.chevron_left), title: Text('Back'))),
+                  if (syncStatus != null)
+                    PopupMenuItem<String>(enabled: false, child: Text(syncStatus)),
+                  if (conversation?.canAssist == true)
+                    PopupMenuItem(value: 'assist', enabled: !updatingConversation && !sending && !uploading && !_replyUnconfirmed,
+                      child: const Text('AI assistance')),
+                  if (conversation?.canPin == true)
+                    PopupMenuItem(value: 'pin', enabled: canUpdate,
+                      child: Text(conversation!.isPinned ? 'Unpin' : 'Pin')),
+                  if ((conversation?.unreadCount ?? 0) > 0 && supported)
+                    PopupMenuItem(value: 'read', enabled: canUpdate,
+                      child: const Text('Mark as read')),
+                  const PopupMenuItem(value: 'refresh', child: Text('Refresh messages')),
+                ];
+              }
+              return [
+                const PopupMenuItem(value: 'search', child: Text('Search conversation')),
+                if (conversation != null && supported)
+                  PopupMenuItem(value: 'mode', enabled: canUpdate,
+                    child: const Text('AI / Human mode')),
+                if (conversation?.canCollaborate == true) ...[
+                  PopupMenuItem(value: 'assignment', enabled: canUpdate,
+                    child: const Text('Assign conversation')),
+                  PopupMenuItem(value: 'status', enabled: canUpdate,
+                    child: Text(conversation!.status == 2 ? 'Reopen conversation' : 'Resolve conversation')),
+                ],
+                const PopupMenuItem(value: 'more',
+                  child: ListTile(contentPadding: EdgeInsets.zero,
+                    title: Text('More'), trailing: Icon(Icons.chevron_right))),
+              ];
+            },
           ),
         ],
       ),
