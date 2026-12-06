@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:signalr_netcore/signalr_client.dart';
@@ -9,9 +11,28 @@ import '../auth/secure_session_store.dart';
 
 enum InboxConnectionState { connecting, connected, reconnecting, disconnected }
 
+/// Short-lived duplicate suppression; never permanently drop a legitimate
+/// repeated status or collaboration change. Clear after reconnection.
+class InboxEventDeduplicator {
+  InboxEventDeduplicator({this.ttl = const Duration(seconds: 2), this.capacity = 512});
+  final Duration ttl;
+  final int capacity;
+  final _seen = <String, DateTime>{};
+
+  bool accept(String key, {DateTime? now}) {
+    final time = now ?? DateTime.now();
+    _seen.removeWhere((_, value) => time.difference(value) >= ttl);
+    if (_seen.containsKey(key)) return false;
+    _seen[key] = time;
+    while (_seen.length > capacity) { _seen.remove(_seen.keys.first); }
+    return true;
+  }
+  void clear() => _seen.clear();
+}
+
 /// Tenant-scoped notifications; content is never logged.
 class InboxRealtimeEvent {
-  const InboxRealtimeEvent(this.conversationId, {this.state = InboxConnectionState.connected, this.requiresSync = true, this.updatedConversation, this.messageId, this.messageStatus});
+  const InboxRealtimeEvent(this.conversationId, {this.state = InboxConnectionState.connected, this.requiresSync = true, this.updatedConversation, this.messageId, this.messageStatus, this.typing, this.botTyping = false, this.messageChanged = false});
 
   /// Null means the connection was restored and all visible data must be synced.
   final int? conversationId;
@@ -20,6 +41,9 @@ class InboxRealtimeEvent {
   final Map<String, dynamic>? updatedConversation;
   final int? messageId;
   final Object? messageStatus;
+  final bool? typing;
+  final bool botTyping, messageChanged;
+  bool get affectsUnread => requiresSync && (conversationId == null || messageChanged || updatedConversation != null);
 }
 
 final inboxRealtimeServiceProvider = Provider.autoDispose<InboxRealtimeService>((ref) {
@@ -43,6 +67,12 @@ class InboxRealtimeService {
   final _events = StreamController<InboxRealtimeEvent>.broadcast();
   HubConnection? _connection;
   Timer? _retry;
+  Timer? _fallback;
+  final _dedupe = InboxEventDeduplicator();
+  final _random = Random();
+  bool _foreground = true;
+  int? _typingConversation;
+  Future<void> _typingQueue = Future.value();
   bool _disposed = false;
   bool _starting = false;
   int _retryCount = 0;
@@ -50,7 +80,10 @@ class InboxRealtimeService {
 
   void resume() {
     if (_disposed) return;
+    _foreground = true;
+    _dedupe.clear();
     _emit(null); // Refresh REST data even if the hub is still reconnecting.
+    _updateFallback();
     if (_connection == null || _connection!.state == HubConnectionState.Disconnected) {
       _retry?.cancel();
       _retry = null;
@@ -58,10 +91,53 @@ class InboxRealtimeService {
     }
   }
 
+  void suspend() {
+    if (_disposed) return;
+    _foreground = false;
+    stopTyping();
+    _retry?.cancel(); _retry = null;
+    _fallback?.cancel(); _fallback = null;
+  }
+
+  void _updateFallback() {
+    if (_disposed || !_foreground || _state == InboxConnectionState.connected) {
+      _fallback?.cancel(); _fallback = null;
+      return;
+    }
+    _fallback ??= Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!_disposed && _foreground && _state != InboxConnectionState.connected) _emit(null);
+    });
+  }
+
+  void setTyping(int id, bool value) {
+    if (_disposed || id <= 0) return;
+    if (value) {
+      if (!_foreground || _connection?.state != HubConnectionState.Connected) return;
+      if (_typingConversation != null && _typingConversation != id) stopTyping();
+      _typingConversation = id;
+    } else {
+      if (_typingConversation != id) return;
+      _typingConversation = null;
+    }
+    final connection = _connection;
+    _typingQueue = _typingQueue.then((_) async {
+      if (_disposed || connection == null || connection.state != HubConnectionState.Connected) return;
+      if (value && (!_foreground || _typingConversation != id)) return;
+      try {
+        await connection.invoke('SetConversationTyping', args: <Object>[id, value]);
+      } catch (_) { /* Typing is best-effort, never blocks sending. */ }
+    });
+  }
+
+  void stopTyping() {
+    final id = _typingConversation;
+    if (id != null) setTyping(id, false);
+  }
+
   Stream<InboxRealtimeEvent> get events => _events.stream;
 
   Future<void> start() async {
-    if (_disposed || _starting) return;
+    if (_disposed || _starting || !_foreground) return;
     _starting = true;
     try {
       final token = await _session.readValidToken();
@@ -81,6 +157,8 @@ class InboxRealtimeService {
       _retry?.cancel();
       _retry = null;
       _state = InboxConnectionState.connected;
+      _dedupe.clear();
+      _updateFallback();
       _emit(null); // Catch notifications missed during connection downtime.
     } catch (_) {
       _setState(InboxConnectionState.disconnected);
@@ -107,19 +185,35 @@ class InboxRealtimeService {
       'conversation.message.changed',
       'conversation.message.status.changed',
       'conversation.updated',
+      'conversation.typing',
+      'conversation.bot.typing',
     ]) {
       connection.on(name, (arguments) {
-        if (_disposed || arguments == null || arguments.isEmpty) return;
+        if (_disposed || !_foreground || arguments == null || arguments.isEmpty) return;
         final payload = arguments.first;
         if (payload is! Map) return;
         final idValue = payload['conversationId'] ?? payload['ConversationId'];
         final id = idValue is num ? idValue.toInt() : int.tryParse('$idValue');
         if (id == null || id <= 0) return;
+        final normalized = {for (final e in payload.entries) e.key.toString().toLowerCase(): e.value};
+        if (name == 'conversation.typing' || name == 'conversation.bot.typing') {
+          final typing = normalized['typing'];
+          if (typing is bool && !_events.isClosed) {
+            _events.add(InboxRealtimeEvent(id, state: _state, requiresSync: false,
+              typing: typing, botTyping: name == 'conversation.bot.typing'));
+          }
+          return;
+        }
+        // Dedup only identical payloads within a short window; REST remains authoritative.
+        final keys = normalized.keys.toList()..sort();
+        final fingerprint = '$name:${jsonEncode({for (final key in keys) key: normalized[key]})}';
+        if (!_dedupe.accept(fingerprint)) return;
         final messageIdValue = payload['messageId'] ?? payload['MessageId'];
         final messageId = int.tryParse('$messageIdValue');
         _emit(id,
           updatedConversation: name == 'conversation.updated' ? Map<String, dynamic>.from(payload) : null,
-          messageId: name == 'conversation.message.status.changed' ? messageId : null,
+          messageId: messageId,
+          messageChanged: name == 'conversation.message.changed',
           messageStatus: name == 'conversation.message.status.changed' ? payload['status'] ?? payload['Status'] : null,
         );
       });
@@ -133,6 +227,8 @@ class InboxRealtimeService {
       _retry?.cancel();
       _retry = null;
       _state = InboxConnectionState.connected;
+      _dedupe.clear();
+      _updateFallback();
       _emit(null);
     });
     connection.onclose(({error}) {
@@ -143,24 +239,26 @@ class InboxRealtimeService {
 
   void _setState(InboxConnectionState state) {
     _state = state;
+    if (state != InboxConnectionState.connected) _typingConversation = null;
+    _updateFallback();
     if (!_disposed && !_events.isClosed) {
       _events.add(InboxRealtimeEvent(null, state: state, requiresSync: false));
     }
   }
 
-  void _emit(int? id, {Map<String, dynamic>? updatedConversation, int? messageId, Object? messageStatus}) {
+  void _emit(int? id, {Map<String, dynamic>? updatedConversation, int? messageId, Object? messageStatus, bool messageChanged = false}) {
     if (!_disposed && !_events.isClosed) {
       _events.add(InboxRealtimeEvent(id, state: _state,
-        updatedConversation: updatedConversation, messageId: messageId, messageStatus: messageStatus));
+        updatedConversation: updatedConversation, messageId: messageId, messageStatus: messageStatus, messageChanged: messageChanged));
     }
   }
 
   void _scheduleRetry() {
-    if (_disposed || _retry != null) return;
+    if (_disposed || !_foreground || _retry != null) return;
     final delay = Duration(
         seconds: [1, 2, 5, 10, 30][(_retryCount < 4 ? _retryCount : 4)]);
     if (_retryCount < 4) _retryCount++;
-    _retry = Timer(delay, () {
+    _retry = Timer(delay + Duration(milliseconds: _random.nextInt(400)), () {
       _retry = null;
       unawaited(start());
     });
@@ -169,6 +267,9 @@ class InboxRealtimeService {
   void dispose() {
     _disposed = true;
     _retry?.cancel();
+    _fallback?.cancel();
+    _dedupe.clear();
+    _typingConversation = null;
     final connection = _connection;
     if (connection != null) unawaited(connection.stop());
     unawaited(_events.close());

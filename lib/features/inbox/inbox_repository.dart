@@ -265,6 +265,20 @@ class InboxRepository {
     return response.data!;
   }
 
+  // No dedicated detail endpoint: exact ID matching in the authorized channel search.
+  Future<InboxConversation?> findConversation(InboxConversation previous) async {
+    final search = previous.phoneNumber.trim().isNotEmpty ? previous.phoneNumber.trim() : previous.contactName.trim();
+    if (search.isEmpty) return null;
+    for (var page = 1; page <= 5; page++) {
+      final result = await conversations(page: page, search: search, channel: previous.channel);
+      for (final item in result.items) {
+        if (item.id == previous.id) return item;
+      }
+      if (page >= result.totalPages) break;
+    }
+    return null;
+  }
+
   Future<InboxHistoryPage> history(int id, {int? beforeMessageId}) async {
     final response = await _api.get<InboxHistoryPage>(
       '$unifiedInboxPath/$id/history?${Uri(queryParameters: {

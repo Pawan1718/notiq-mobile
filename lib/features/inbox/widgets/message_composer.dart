@@ -19,10 +19,11 @@ class MessageComposer extends StatelessWidget {
   const MessageComposer({super.key, required this.controller, required this.enabled,
     required this.busy, required this.sending, required this.blocked,
     required this.dictating, required this.startingDictation,
-    required this.hint, required this.onSend, this.attachment,
+    required this.hint, required this.onSend, this.attachment, this.focusNode,
     this.onAttachment, this.onRemoveAttachment, this.onQuickReplies,
     this.onTemplate, this.onDictation});
   final TextEditingController controller;
+  final FocusNode? focusNode;
   final bool enabled, busy, sending, blocked, dictating, startingDictation;
   final String hint;
   final InboxAttachment? attachment;
@@ -87,6 +88,7 @@ class MessageComposer extends StatelessWidget {
                 ],
               ),
             Expanded(child: TextField(
+              focusNode: focusNode,
               controller: controller, enabled: enabled && !sending && !blocked,
               minLines: 1, maxLines: 5, textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(

@@ -32,7 +32,7 @@ class ConversationPage extends ConsumerStatefulWidget {
   ConsumerState<ConversationPage> createState() => _ConversationPageState();
 }
 
-class _ConversationPageState extends ConsumerState<ConversationPage> {
+class _ConversationPageState extends ConsumerState<ConversationPage> with WidgetsBindingObserver {
   final controller = TextEditingController();
   late final InboxSessionCache _sessionCache;
   bool _replyUnconfirmed = false;
@@ -60,7 +60,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   int? _initialUnreadBoundary;
   bool _initialUnreadKnown = false;
   bool _initialUnreadIncomplete = false;
-  bool _autoReadAttempted = false;
+  String? _lastReadAttempt;
+  bool _historyRefreshing = false, _historyRefreshAgain = false, _snapshotRequested = false;
+  bool _remoteTyping = false, _botTyping = false;
+  Timer? _remoteTypingTimer, _botTypingTimer, _typingIdle;
+  DateTime? _lastTypingSent;
+  final _composerFocus = FocusNode();
+  final _liveStatuses = <int, Object>{};
+  bool _foreground = true;
+  int _conversationRevision = 0;
+  late final InboxRealtimeService _realtime;
   bool _checkingReply = false;
   bool _historyGap = false;
   int? _gapCursor;
@@ -75,6 +84,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _realtime = ref.read(inboxRealtimeServiceProvider);
+    _composerFocus.addListener(_onComposerFocus);
     currentConversation = widget.initialConversation;
     _sessionCache = ref.read(inboxSessionCacheProvider);
     controller.text = _sessionCache.drafts[widget.conversationId] ?? '';
@@ -82,31 +94,144 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     _replyUnconfirmed = _sessionCache.unconfirmed.contains(widget.conversationId);
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       final event = next.valueOrNull;
-      if (event == null || !event.requiresSync || !mounted) return;
-      if (event.conversationId == widget.conversationId && event.updatedConversation != null && currentConversation != null) {
+      if (event == null || !mounted) return;
+      if (event.state != InboxConnectionState.connected) {
+        _clearTypingIndicators();
+        _lastTypingSent = null;
+      }
+      if (event.typing != null) {
+        if (event.conversationId == widget.conversationId) _handleTyping(event);
+        return;
+      }
+      if (!event.requiresSync ||
+          (event.conversationId != null && event.conversationId != widget.conversationId)) return;
+      if (event.messageChanged || event.updatedConversation != null) _conversationRevision++;
+      if (event.updatedConversation != null && currentConversation != null) {
         final updated = applyInboxConversationUpdate(currentConversation!, event.updatedConversation!);
         if (updated != null) setState(() => currentConversation = updated);
       }
-      if (event.conversationId == widget.conversationId && event.messageId != null && event.messageStatus != null) {
-        final index = olderMessages.indexWhere((message) => message.id == event.messageId);
-        if (index >= 0) setState(() => olderMessages[index] = olderMessages[index].withStatus(event.messageStatus));
-      }
-      if (event.conversationId == null ||
-          event.conversationId == widget.conversationId) {
-        _historyRefreshTimer ??= Timer(const Duration(milliseconds: 250), () {
-          _historyRefreshTimer = null;
-          if (mounted) ref.invalidate(inboxHistoryProvider(widget.conversationId));
+      if (event.messageId != null && inboxDeliveryLabel(event.messageStatus) != null) {
+        final id = event.messageId!;
+        _liveStatuses[id] = mergeInboxDeliveryStatus(_liveStatuses[id], event.messageStatus)!;
+        while (_liveStatuses.length > 1000) { _liveStatuses.remove(_liveStatuses.keys.first); }
+        setState(() {
+          final index = olderMessages.indexWhere((m) => m.id == id);
+          if (index >= 0) olderMessages[index] = olderMessages[index].withStatus(
+            mergeInboxDeliveryStatus(olderMessages[index].status, _liveStatuses[id]));
         });
       }
+      if (event.messageChanged) _clearTypingIndicators();
+      _scheduleHistorySync(snapshot: event.conversationId == null || event.messageChanged ||
+          event.updatedConversation != null);
     });
+  }
+
+  void _scheduleHistorySync({bool snapshot = false}) {
+    if (!mounted || !_foreground) return;
+    _snapshotRequested = _snapshotRequested || snapshot;
+    if (_historyRefreshing) { _historyRefreshAgain = true; return; }
+    _historyRefreshTimer ??= Timer(const Duration(milliseconds: 350), () {
+      _historyRefreshTimer = null;
+      if (mounted && _foreground) unawaited(_syncHistory());
+    });
+  }
+
+  Future<void> _syncHistory() async {
+    if (_historyRefreshing || !mounted || !_foreground) return;
+    final snapshot = _snapshotRequested;
+    final revision = _conversationRevision;
+    _snapshotRequested = false;
+    _historyRefreshing = true;
+    try {
+      await ref.refresh(inboxHistoryProvider(widget.conversationId).future);
+      if (!mounted || !_foreground) return;
+      final item = currentConversation;
+      if (snapshot && item != null) {
+        try {
+          final fresh = await ref.read(inboxRepositoryProvider).findConversation(item);
+          if (mounted && fresh != null && currentConversation?.id == fresh.id && revision == _conversationRevision && !updatingConversation && !markingRead) {
+            setState(() => currentConversation = fresh);
+          }
+        } catch (_) { /* Keep authorized last-known state; REST mutations remain authoritative. */ }
+      }
+    } catch (_) { /* Provider error and cached history remain visible. */ }
+    finally {
+      _historyRefreshing = false;
+      if (mounted && _historyRefreshAgain) {
+        _historyRefreshAgain = false;
+        _scheduleHistorySync();
+      }
+    }
+  }
+
+  void _handleTyping(InboxRealtimeEvent event) {
+    if (!_foreground) return;
+    if (event.botTyping) {
+      _botTypingTimer?.cancel();
+      setState(() => _botTyping = event.typing == true);
+      if (_botTyping) _botTypingTimer = Timer(const Duration(seconds: 120), () {
+        if (mounted) setState(() => _botTyping = false);
+      });
+    } else {
+      _remoteTypingTimer?.cancel();
+      setState(() => _remoteTyping = event.typing == true);
+      if (_remoteTyping) _remoteTypingTimer = Timer(const Duration(milliseconds: 3500), () {
+        if (mounted) setState(() => _remoteTyping = false);
+      });
+    }
+  }
+
+  void _clearTypingIndicators() {
+    _remoteTypingTimer?.cancel(); _botTypingTimer?.cancel();
+    if (mounted && (_remoteTyping || _botTyping)) setState(() {
+      _remoteTyping = false; _botTyping = false;
+    });
+  }
+
+  void _onComposerFocus() { if (!_composerFocus.hasFocus) _stopLocalTyping(); }
+
+  void _stopLocalTyping() {
+    _typingIdle?.cancel();
+    _lastTypingSent = null;
+    _realtime.setTyping(widget.conversationId, false);
   }
 
   void _saveDraft() {
     _sessionCache.saveDraft(widget.conversationId, controller.text);
+    if (!_foreground || !_composerFocus.hasFocus || channel != InboxChannel.whatsapp ||
+        !_canReplyAsCurrentUser || controller.text.trim().isEmpty ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      _stopLocalTyping();
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastTypingSent == null || now.difference(_lastTypingSent!) >= const Duration(seconds: 2)) {
+      _lastTypingSent = now;
+      _realtime.setTyping(widget.conversationId, true);
+    }
+    _typingIdle?.cancel();
+    _typingIdle = Timer(const Duration(seconds: 3), _stopLocalTyping);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      _scheduleHistorySync(snapshot: true);
+    } else {
+      _stopLocalTyping();
+      _clearTypingIndicators();
+      _historyRefreshTimer?.cancel(); _historyRefreshTimer = null;
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopLocalTyping();
+    _remoteTypingTimer?.cancel(); _botTypingTimer?.cancel();
+    _composerFocus.removeListener(_onComposerFocus);
+    _composerFocus.dispose();
     _uploadCancel?.cancel('Conversation closed');
     InboxPlaybackCoordinator.stop();
     controller.removeListener(_saveDraft);
@@ -170,6 +295,18 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         _gapTarget = previous.items.last.id;
       }
     }
+    // REST acknowledgement removes stale event overlays; retain only a newer
+    // confirmed delivery progression until the REST response catches up.
+    for (final message in data.items) {
+      final live = _liveStatuses[message.id];
+      if (live == null) continue;
+      final server = inboxDeliveryLabel(message.status);
+      final event = inboxDeliveryLabel(live);
+      if (server == event || server == 'Read' || (server == 'Delivered' && event != 'Read') ||
+          (server == 'Sent' && (event == 'Failed' || event == 'Cancelled'))) {
+        _liveStatuses.remove(message.id);
+      }
+    }
     _previousLatest = data;
     if (!_initialUnreadKnown) {
       final count = widget.initialConversation?.unreadCount ?? 0;
@@ -181,13 +318,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 
   void _onLatestVisible() {
-    if (!mounted || _autoReadAttempted || messageSearchOpen ||
+    if (!mounted || !_foreground || markingRead || messageSearchOpen ||
         !InboxChannel.supported.contains(channel) ||
         (currentConversation?.unreadCount ?? 0) <= 0 ||
         ref.read(inboxHistoryProvider(widget.conversationId)).asData == null ||
         ref.read(inboxHistoryProvider(widget.conversationId)).isLoading ||
         ModalRoute.of(context)?.isCurrent != true) return;
-    _autoReadAttempted = true;
+    final item = currentConversation!;
+    final latestId = _previousLatest?.items.lastOrNull?.id;
+    final key = '${item.unreadCount}:${item.lastMessageAtUtc}:$latestId';
+    if (_lastReadAttempt == key) return;
+    _lastReadAttempt = key;
     unawaited(markRead(quiet: true));
   }
 
@@ -208,7 +349,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           section: section,
           onUpdated: (updated) {
             if (!mounted) return;
-            setState(() => currentConversation = updated);
+            setState(() { currentConversation = updated; _conversationRevision++; });
             ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
           },
@@ -229,7 +370,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         _ => throw UnsupportedError('Conversation action unavailable'),
       };
       if (!mounted) return;
-      setState(() => currentConversation = updated);
+      setState(() { currentConversation = updated; _conversationRevision++; });
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
     } catch (_) {
@@ -534,6 +675,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       setState(() => error = 'Previous reply was not confirmed. Check the conversation and acknowledge before resending.');
       return;
     }
+    _stopLocalTyping();
     setState(() { sending = true; error = null; });
     // Mark before the request so leaving the chat during a send cannot cause a blind retry.
     _sessionCache.unconfirmed.add(widget.conversationId);
@@ -560,7 +702,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     try {
       final updated = await ref.read(inboxRepositoryProvider).markRead(widget.conversationId, channel: channel);
       if (!mounted) return;
-      setState(() => currentConversation = updated);
+      setState(() { currentConversation = updated; _conversationRevision++; });
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
       if (mounted && !quiet) {
@@ -731,7 +873,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             data: (latest) {
               final byId = {for (final item in olderMessages) item.id: item,
                 for (final item in latest.items) item.id: item};
-              final items = byId.values.where((message) => !messageSearchOpen || messageSearch.isEmpty ||
+              final items = byId.values.map((message) => _liveStatuses.containsKey(message.id)
+                ? message.withStatus(mergeInboxDeliveryStatus(message.status, _liveStatuses[message.id])) : message).where((message) => !messageSearchOpen || messageSearch.isEmpty ||
                   message.content.toLowerCase().contains(messageSearch) ||
                   (message.quotedMessage?.preview.toLowerCase().contains(messageSearch) ?? false))
                   .toList()..sort((a,b) => a.id.compareTo(b.id));
@@ -770,7 +913,13 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                 ),
               ]),
             ),
+          if (_remoteTyping || _botTyping)
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+              child: Align(alignment: Alignment.centerLeft,
+                child: Text(_botTyping ? 'AI assistant is typing…' : 'Agent is typing…',
+                  style: theme.textTheme.labelSmall))),
           MessageComposer(
+            focusNode: _composerFocus,
             controller: controller,
             enabled: _canReplyAsCurrentUser && _windowKnownOpen,
             busy: sending || uploading || updatingConversation,

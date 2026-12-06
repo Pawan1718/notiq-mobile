@@ -265,6 +265,18 @@ String? inboxDeliveryLabel(Object? value) => switch (value.toString().toLowerCas
   _ => null,
 };
 
+/// Ignore stale delivery regressions; a failed/cancelled message may later
+/// succeed through the existing server retry flow.
+Object? mergeInboxDeliveryStatus(Object? current, Object? incoming) {
+  final old = inboxDeliveryLabel(current);
+  final next = inboxDeliveryLabel(incoming);
+  if (next == null) return current;
+  if (old == 'Read') return current;
+  if (old == 'Delivered' && next != 'Read') return current;
+  if (old == 'Sent' && const ['Draft', 'Queued', 'Scheduled', 'Processing'].contains(next)) return current;
+  return incoming;
+}
+
 /// Merge only matching, server-supplied collaboration fields.
 InboxConversation? applyInboxConversationUpdate(InboxConversation old, Map<String, dynamic> raw) {
   final p = {for (final e in raw.entries) e.key.toLowerCase(): e.value};
