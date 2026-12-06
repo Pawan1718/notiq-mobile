@@ -683,7 +683,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   Future<void> openApprovedTemplate() async {
     final item = currentConversation;
     if (item == null || !_hasTemplateContext || sending || uploading ||
-        dictating || startingDictation || _replyUnconfirmed || _assignedElsewhere) return;
+        dictating || startingDictation || _replyUnconfirmed || !_canReplyAsCurrentUser) return;
     final queued = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => NewChatPage(conversation: item)),
     );
@@ -698,7 +698,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   Future<void> sendReply() async {
     final body = controller.text.trim();
     if (!_windowKnownOpen) {
-      setState(() => error = 'WhatsApp reply window is closed or unverified. Use an approved template.');
+      setState(() => error = 'WhatsApp reply window is closed or unverified. Open More → Approved templates if available.');
       return;
     }
     if ((body.isEmpty && attachment == null) || sending || uploading || dictating || startingDictation || !_canReplyAsCurrentUser) return;
@@ -836,6 +836,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                 case 'assignment': openDetails(InboxDetailsSection.assignment); break;
                 case 'mode': openDetails(InboxDetailsSection.mode); break;
                 case 'assist': openAiAssist(); break;
+                case 'template': openApprovedTemplate(); break;
                 case 'read': markRead(); break;
                 case 'pin':
                 case 'status': updateConversationAction(action); break;
@@ -865,6 +866,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                   if ((conversation?.unreadCount ?? 0) > 0 && supported)
                     PopupMenuItem(value: 'read', enabled: canUpdate,
                       child: const Text('Mark as read')),
+                  if (_hasTemplateContext && _canReplyAsCurrentUser)
+                    PopupMenuItem(value: 'template',
+                      enabled: !sending && !uploading && !dictating && !startingDictation && !_replyUnconfirmed,
+                      child: const Text('Approved templates')),
                   const PopupMenuItem(value: 'refresh', child: Text('Refresh messages')),
                 ];
               }
@@ -932,12 +937,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               child: Text(currentConversation!.status == 2 ? 'Resolved' : 'Pending',
                 style: theme.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
-          if (currentConversation?.mode == 1)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text('AI mode is active. Switch to Human in the conversation menu to reply.',
-                style: theme.textTheme.bodySmall),
-            ),
           if (error != null)
             MaterialBanner(
               content: Text(error!),
@@ -1004,26 +1003,55 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               child: Align(alignment: Alignment.centerLeft,
                 child: Text(_botTyping ? 'AI assistant is typing…' : 'Agent is typing…',
                   style: theme.textTheme.labelSmall))),
-          MessageComposer(
-            focusNode: _composerFocus,
-            controller: controller,
-            enabled: _canReplyAsCurrentUser && _windowKnownOpen,
-            busy: sending || uploading || updatingConversation,
-            sending: sending,
-            blocked: _replyUnconfirmed,
-            dictating: dictating,
-            startingDictation: startingDictation,
-            hint: _assignedElsewhere ? 'Assigned to another agent' :
-                !_canReplyAsCurrentUser ? 'Switch to Human mode' :
-                !_windowKnownOpen ? 'Use an approved template' : 'Message',
-            attachment: attachment,
-            onRemoveAttachment: () => setState(() => attachment = null),
-            onSend: sendReply,
-            onAttachment: channel == InboxChannel.whatsapp ? openAttachmentMenu : null,
-            onQuickReplies: channel == InboxChannel.whatsapp ? insertQuickReply : null,
-            onTemplate: _hasTemplateContext && !_assignedElsewhere ? openApprovedTemplate : null,
-            onDictation: toggleDictation,
-          ),
+          if (currentConversation?.mode == 1)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                border: Border(top: BorderSide(color: colors.outlineVariant)),
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.smart_toy_outlined, size: 18, color: colors.onSurfaceVariant),
+                    const SizedBox(width: 8),
+                    Flexible(child: Text('AI is handling this chat',
+                      style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant))),
+                  ]),
+                  if (!_assignedElsewhere && InboxChannel.supported.contains(channel))
+                    TextButton(
+                      onPressed: sending || uploading || updatingConversation ||
+                          dictating || startingDictation
+                          ? null : () => openDetails(InboxDetailsSection.mode),
+                      child: const Text('Switch to Human'),
+                    ),
+                ],
+              ),
+            )
+          else
+            MessageComposer(
+              focusNode: _composerFocus,
+              controller: controller,
+              enabled: _canReplyAsCurrentUser && _windowKnownOpen,
+              busy: sending || uploading || updatingConversation,
+              sending: sending,
+              blocked: _replyUnconfirmed,
+              dictating: dictating,
+              startingDictation: startingDictation,
+              hint: _assignedElsewhere ? 'Assigned to another agent' :
+                  !_canReplyAsCurrentUser ? 'Replies unavailable' :
+                  !_windowKnownOpen ? 'WhatsApp reply window unavailable' : 'Message',
+              attachment: attachment,
+              onRemoveAttachment: () => setState(() => attachment = null),
+              onSend: sendReply,
+              onAttachment: channel == InboxChannel.whatsapp ? openAttachmentMenu : null,
+              onQuickReplies: channel == InboxChannel.whatsapp ? insertQuickReply : null,
+              onDictation: toggleDictation,
+            ),
         ]),
       ),
     );

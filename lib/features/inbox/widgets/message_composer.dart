@@ -21,14 +21,14 @@ class MessageComposer extends StatelessWidget {
     required this.dictating, required this.startingDictation,
     required this.hint, required this.onSend, this.attachment, this.focusNode,
     this.onAttachment, this.onRemoveAttachment, this.onQuickReplies,
-    this.onTemplate, this.onDictation});
+    this.onDictation});
   final TextEditingController controller;
   final FocusNode? focusNode;
   final bool enabled, busy, sending, blocked, dictating, startingDictation;
   final String hint;
   final InboxAttachment? attachment;
   final VoidCallback onSend;
-  final VoidCallback? onAttachment, onRemoveAttachment, onQuickReplies, onTemplate, onDictation;
+  final VoidCallback? onAttachment, onRemoveAttachment, onQuickReplies, onDictation;
 
   Future<void> _emoji(BuildContext context) async {
     final value = await showModalBottomSheet<String>(
@@ -66,22 +66,16 @@ class MessageComposer extends StatelessWidget {
           if (!enabled)
             Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 4), child: Align(alignment: Alignment.centerLeft,
               child: Text(hint, style: Theme.of(context).textTheme.bodySmall))),
-          if (!enabled && onTemplate != null)
-            Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-              onPressed: busy || blocked ? null : onTemplate,
-              icon: const Icon(Icons.article_outlined), label: const Text('Send approved template'),
-            )),
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            if (onAttachment != null || onQuickReplies != null || onTemplate != null || onDictation != null)
+            if (onAttachment != null || onQuickReplies != null || onDictation != null)
               PopupMenuButton<String>(
                 tooltip: 'Message tools',
                 icon: const Icon(Icons.add_circle_outline),
-                enabled: !busy && !blocked && !dictating && !startingDictation && (enabled || onTemplate != null),
+                enabled: !busy && !blocked && !dictating && !startingDictation && enabled,
                 onSelected: (action) {
                   switch (action) {
                     case 'attachment': onAttachment?.call(); break;
                     case 'quick': onQuickReplies?.call(); break;
-                    case 'template': onTemplate?.call(); break;
                     case 'dictation': onDictation?.call(); break;
                     case 'emoji': _emoji(context); break;
                   }
@@ -90,7 +84,6 @@ class MessageComposer extends StatelessWidget {
                   if (enabled && compact) PopupMenuItem(value: 'emoji', child: const Text('Emoji')),
                   if (enabled && onAttachment != null) const PopupMenuItem(value: 'attachment', child: Text('Attach file')),
                   if (enabled && onQuickReplies != null) const PopupMenuItem(value: 'quick', child: Text('Quick replies')),
-                  if (onTemplate != null) const PopupMenuItem(value: 'template', child: Text('Approved templates')),
                   if (enabled && onDictation != null) const PopupMenuItem(value: 'dictation', child: Text('Voice typing')),
                 ],
               ),
