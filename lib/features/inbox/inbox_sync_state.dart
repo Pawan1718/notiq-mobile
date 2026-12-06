@@ -49,8 +49,8 @@ class InboxConnectionNotice extends ConsumerWidget {
   const InboxConnectionNotice({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(inboxRealtimeProvider.select((event) =>
-      event.valueOrNull?.state ?? InboxConnectionState.connecting));
+    final event = ref.watch(inboxRealtimeProvider);
+    final state = event.valueOrNull?.state ?? InboxConnectionState.connecting;
     if (state == InboxConnectionState.connected) return const SizedBox.shrink();
     final label = switch (state) {
       InboxConnectionState.connecting => 'Connecting live updates…',
