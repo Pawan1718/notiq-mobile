@@ -4,14 +4,40 @@ import 'inbox_media.dart';
 import 'inbox_models.dart';
 import 'inbox_inline_player.dart';
 
-/// Media is never fetched automatically from a customer-provided remote URL.
-/// Open only on an explicit user action; never attach the API bearer token.
+enum InboxMediaKind { image, video, audio, document }
+
+InboxMediaKind mediaKind(InboxMessage message) {
+  final mime = message.attachmentMimeType.trim().toLowerCase();
+  if (mime.startsWith('image/')) return InboxMediaKind.image;
+  if (mime.startsWith('video/')) return InboxMediaKind.video;
+  if (mime.startsWith('audio/')) return InboxMediaKind.audio;
+  return InboxMediaKind.document;
+}
+
+IconData mediaIcon(InboxMediaKind kind) => switch (kind) {
+  InboxMediaKind.image => Icons.image_outlined,
+  InboxMediaKind.video => Icons.play_circle_outline,
+  InboxMediaKind.audio => Icons.headphones,
+  InboxMediaKind.document => Icons.description_outlined,
+};
+
+/// Never fetch media automatically from a customer URL. Explicit confirmation,
+/// HTTPS only, and no API bearer token forwarded to external media hosts.
 class InboxMediaView extends StatelessWidget {
   const InboxMediaView({super.key, required this.message, required this.foreground});
   final InboxMessage message;
   final Color foreground;
 
   Future<void> open(BuildContext context, Uri uri) async {
+    final kind = mediaKind(message);
+    InboxPlaybackCoordinator.stop();
+    if (kind == InboxMediaKind.audio || kind == InboxMediaKind.video) {
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => _PlaybackPage(uri: uri, name: message.attachmentName,
+          isVideo: kind == InboxMediaKind.video),
+      ));
+      return;
+    }
     final confirmed = await showDialog<bool>(context: context, builder: (ctx) =>
       AlertDialog(title: const Text('Open attachment?'),
         content: Text('Open media from ${uri.host}?'),
@@ -21,46 +47,116 @@ class InboxMediaView extends StatelessWidget {
         ]));
     if (confirmed != true || !context.mounted) return;
     try {
-      if (message.attachmentMimeType.toLowerCase().startsWith('image/')) {
-        await showDialog<void>(context: context, builder: (ctx) => Dialog(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Align(alignment: Alignment.centerRight, child: IconButton(
-              tooltip: 'Close preview', onPressed: () => Navigator.pop(ctx),
-              icon: const Icon(Icons.close))),
-            Flexible(child: InteractiveViewer(child: Image.network(uri.toString(),
-              fit: BoxFit.contain, errorBuilder: (_, __, ___) =>
-                const Padding(padding: EdgeInsets.all(24), child: Text('Image unavailable'))))),
-          ])));
+      if (kind == InboxMediaKind.image) {
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => _ImagePage(uri: uri, name: message.attachmentName),
+        ));
       } else if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-        throw StateError('No media viewer');
+        throw StateError('No document viewer');
       }
     } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open attachment')),
-        );
-      }
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open attachment')),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final uri = InboxMediaRules.safeUri(message.attachmentUrl);
-    final mime = message.attachmentMimeType.toLowerCase();
-    if (uri != null && (mime.startsWith('audio/') || mime.startsWith('video/'))) {
-      return InboxInlinePlayer(key: ValueKey('${message.id}:${uri.toString()}'),
-        uri: uri, isVideo: mime.startsWith('video/'), foreground: foreground);
+    final kind = mediaKind(message);
+    final name = message.attachmentName.isEmpty ? kind.name : message.attachmentName;
+    if (uri != null && (kind == InboxMediaKind.audio || kind == InboxMediaKind.video)) {
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: foreground, fontSize: 12)),
+        InboxInlinePlayer(key: ValueKey('${message.id}:${uri.toString()}'),
+          uri: uri, isVideo: kind == InboxMediaKind.video, foreground: foreground),
+        if (kind == InboxMediaKind.video) TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: foreground),
+          onPressed: () => open(context, uri), icon: const Icon(Icons.fullscreen),
+          label: const Text('Fullscreen'),
+        ),
+      ]);
     }
-    final icon = mime.startsWith('image/') ? Icons.image_outlined :
-      mime.startsWith('video/') ? Icons.play_circle_outline :
-      mime.startsWith('audio/') ? Icons.headphones : Icons.description_outlined;
     return TextButton.icon(
       style: TextButton.styleFrom(foregroundColor: foreground),
       onPressed: uri == null ? null : () => open(context, uri),
-      icon: Icon(icon),
-      label: Text(uri == null ? 'Attachment unavailable' :
-        message.attachmentName.isEmpty ? 'Open attachment' : message.attachmentName,
+      icon: Icon(mediaIcon(kind)),
+      label: Text(uri == null ? 'Attachment unavailable' : name,
         maxLines: 2, overflow: TextOverflow.ellipsis),
     );
   }
+}
+
+class _PlaybackPage extends StatelessWidget {
+  const _PlaybackPage({required this.uri, required this.name, required this.isVideo});
+  final Uri uri;
+  final String name;
+  final bool isVideo;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(name.isEmpty ? (isVideo ? 'Video' : 'Audio') : name,
+      maxLines: 1, overflow: TextOverflow.ellipsis)),
+    body: SafeArea(child: Center(child: SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: InboxInlinePlayer(uri: uri, isVideo: isVideo,
+        foreground: Theme.of(context).colorScheme.onSurface,
+        maxVideoHeight: MediaQuery.sizeOf(context).height * .7),
+    ))),
+  );
+}
+
+class _ImagePage extends StatefulWidget {
+  const _ImagePage({required this.uri, required this.name});
+  final Uri uri;
+  final String name;
+  @override
+  State<_ImagePage> createState() => _ImagePageState();
+}
+
+class _ImagePageState extends State<_ImagePage> {
+  late final ImageProvider _image = ResizeImage(
+    NetworkImage(widget.uri.toString()), width: 1600, height: 1600,
+    policy: ResizeImagePolicy.fit, allowUpscaling: false,
+  );
+  final _transform = TransformationController();
+  int _retry = 0;
+
+  @override
+  void dispose() {
+    _transform.dispose();
+    _image.evict();
+    super.dispose();
+  }
+
+  Future<void> retry() async {
+    await _image.evict();
+    if (mounted) setState(() => _retry++);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.black,
+    appBar: AppBar(
+      backgroundColor: Colors.black, foregroundColor: Colors.white,
+      title: Text(widget.name.isEmpty ? 'Image' : widget.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      actions: [
+        IconButton(tooltip: 'Reset zoom', onPressed: () => _transform.value = Matrix4.identity(),
+          icon: const Icon(Icons.zoom_out_map)),
+      ],
+    ),
+    body: SafeArea(child: Center(child: InteractiveViewer(
+      transformationController: _transform, minScale: 1, maxScale: 4,
+      child: Image(image: _image, key: ValueKey(_retry), fit: BoxFit.contain,
+        loadingBuilder: (context, child, progress) => progress == null ? child : Center(
+          child: CircularProgressIndicator(value: (progress.expectedTotalBytes ?? 0) <= 0 ? null :
+            (progress.cumulativeBytesLoaded / progress.expectedTotalBytes!).clamp(0.0, 1.0).toDouble()),
+        ),
+        errorBuilder: (_, __, ___) => Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Image unavailable', style: TextStyle(color: Colors.white)),
+          TextButton(onPressed: retry, child: const Text('Retry')),
+        ]),
+      ),
+    ))),
+  );
 }

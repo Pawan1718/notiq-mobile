@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
@@ -10,7 +11,8 @@ import 'inbox_repository.dart';
 import 'inbox_models.dart';
 import 'inbox_details_sheet.dart';
 import 'inbox_media.dart';
-import 'inbox_media_view.dart';
+import 'widgets/inbox_media_gallery.dart';
+import 'inbox_inline_player.dart';
 import 'widgets/conversation_tile.dart';
 import 'widgets/conversation_header.dart';
 import 'widgets/conversation_timeline.dart';
@@ -34,6 +36,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   bool _replyUnconfirmed = false;
   bool sending = false;
   bool uploading = false;
+  bool uploadTransferring = false;
+  double? uploadProgress;
+  CancelToken? _uploadCancel;
+  String? _uploadName;
   InboxAttachment? attachment;
   final speech.SpeechToText recognizer = speech.SpeechToText();
   bool dictating = false;
@@ -99,6 +105,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   @override
   void dispose() {
+    _uploadCancel?.cancel('Conversation closed');
+    InboxPlaybackCoordinator.stop();
     controller.removeListener(_saveDraft);
     _historyRefreshTimer?.cancel();
     dictationGeneration++;
@@ -333,26 +341,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 
   Future<void> showMediaGallery() async {
+    InboxPlaybackCoordinator.stop();
     final latest = ref.read(inboxHistoryProvider(widget.conversationId)).valueOrNull;
     final byId = {for (final m in olderMessages) m.id: m,
       for (final m in latest?.items ?? <InboxMessage>[]) m.id: m};
-    final items = byId.values.where((m) => m.hasAttachment &&
-      InboxMediaRules.safeUri(m.attachmentUrl) != null).toList()
+    final items = byId.values.where((m) => m.hasAttachment).toList()
       ..sort((a,b) => b.id.compareTo(a.id));
-    await showModalBottomSheet<void>(context: context, isScrollControlled: true,
-      showDragHandle: true, builder: (context) => SafeArea(child: FractionallySizedBox(
-        heightFactor: .8, child: Column(children: [
-          const ListTile(title: Text('Media & documents'),
-            subtitle: Text('Attachments in loaded messages. Load older messages to see more.')),
-          Expanded(child: items.isEmpty ? const Center(child: Text('No attachments found.')) :
-            ListView.separated(itemCount: items.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (context, index) => ListTile(
-                title: InboxMediaView(key: ValueKey(items[index].id), message: items[index],
-                  foreground: Theme.of(context).colorScheme.onSurface),
-                subtitle: Text(items[index].attachmentName),
-              ))),
-        ]))));
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => InboxMediaGallery(messages: items)),
+    );
+    InboxPlaybackCoordinator.stop();
   }
 
   Future<void> openAttachmentMenu() async {
@@ -370,12 +368,13 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 
   Future<void> chooseAttachment(List<String> extensions) async {
-    if (uploading || sending || channel != InboxChannel.whatsapp || currentConversation?.canReply != true) return;
-    setState(() { uploading = true; error = null; });
+    if (uploading || sending || channel != InboxChannel.whatsapp ||
+        currentConversation?.canReply != true || !_windowKnownOpen) return;
+    setState(() { uploading = true; error = null; uploadProgress = null; });
+    CancelToken? token;
     try {
       final selection = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: extensions,
+        type: FileType.custom, allowedExtensions: extensions,
         withReadStream: true, withData: false,
       );
       if (!mounted || selection == null || selection.files.isEmpty) return;
@@ -384,20 +383,35 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       if (validation != null) { setState(() => error = validation); return; }
       final stream = file.readStream;
       if (stream == null) { setState(() => error = 'Cannot read selected file.'); return; }
-      final bytes = <int>[];
-      await for (final chunk in stream) {
-        if (!mounted) return;
-        if (bytes.length + chunk.length > file.size) throw const FormatException('File size changed');
-        bytes.addAll(chunk);
+      if (currentConversation?.canReply != true || !_windowKnownOpen) {
+        setState(() => error = 'Reply window or permissions changed.');
+        return;
       }
-      if (!mounted) return;
-      if (bytes.length != file.size) throw const FormatException('Incomplete file');
-      final uploaded = await ref.read(inboxRepositoryProvider).uploadAttachment(file.name, bytes);
-      if (mounted) setState(() => attachment = uploaded);
+      final activeToken = CancelToken();
+      token = activeToken;
+      _uploadCancel = activeToken;
+      setState(() { uploadTransferring = true; _uploadName = file.name; uploadProgress = 0; });
+      final uploaded = await ref.read(inboxRepositoryProvider).uploadAttachmentStream(
+        file.name, file.size, stream, cancelToken: activeToken,
+        onProgress: (sent, total) {
+          if (!mounted || _uploadCancel != activeToken || activeToken.isCancelled) return;
+          final fraction = InboxMediaRules.uploadFraction(sent, total);
+          if (fraction == null || uploadProgress == null ||
+              (fraction - uploadProgress!).abs() >= .01 || fraction == 1) {
+            setState(() => uploadProgress = fraction);
+          }
+        },
+      );
+      if (mounted && !activeToken.isCancelled) setState(() => attachment = uploaded);
     } catch (_) {
-      if (mounted) setState(() => error = 'Attachment upload failed. Please retry.');
+      if (mounted && token?.isCancelled != true) {
+        setState(() => error = 'Attachment upload failed. Select the file again to retry.');
+      }
     } finally {
-      if (mounted) setState(() => uploading = false);
+      _uploadCancel = null;
+      if (mounted) setState(() {
+        uploading = false; uploadTransferring = false; uploadProgress = null; _uploadName = null;
+      });
     }
   }
 
@@ -661,7 +675,23 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               );
             },
           )),
-          if (uploading) const LinearProgressIndicator(),
+          if (uploading)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(uploadTransferring
+                    ? (uploadProgress == 1 ? 'Waiting for upload confirmation…' :
+                      '${_uploadName ?? 'Attachment'} · ${((uploadProgress ?? 0) * 100).round()}%')
+                    : 'Selecting attachment…', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  LinearProgressIndicator(value: uploadProgress == 1 ? null : uploadProgress),
+                ])),
+                if (uploadTransferring) TextButton(
+                  onPressed: () => _uploadCancel?.cancel('Cancelled by user'),
+                  child: const Text('Cancel'),
+                ),
+              ]),
+            ),
           MessageComposer(
             controller: controller,
             enabled: currentConversation?.canReply == true && _windowKnownOpen,

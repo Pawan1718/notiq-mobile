@@ -52,13 +52,20 @@ class InboxRepository {
     return response.data!;
   }
 
-  Future<InboxAttachment> uploadAttachment(String name, List<int> bytes) async {
-    final error = InboxMediaRules.validateFile(name, bytes.length);
+  Future<InboxAttachment> uploadAttachment(String name, List<int> bytes) =>
+      uploadAttachmentStream(name, bytes.length, Stream.value(bytes));
+
+  Future<InboxAttachment> uploadAttachmentStream(String name, int size,
+      Stream<List<int>> stream, {CancelToken? cancelToken, ProgressCallback? onProgress}) async {
+    final error = InboxMediaRules.validateFile(name, size);
     if (error != null) throw ArgumentError(error);
     final response = await _api.dio.post<Object?>(
       '/api/communication/uploads/attachment',
       data: FormData.fromMap({'channel': InboxChannel.whatsapp,
-        'file': MultipartFile.fromBytes(bytes, filename: name)}),
+        'file': MultipartFile.fromStream(
+          () => InboxMediaRules.checkedStream(stream, size), size, filename: name)}),
+      cancelToken: cancelToken,
+      onSendProgress: onProgress,
     );
     final raw = response.data;
     if (raw is! Map<String, dynamic>) throw const FormatException('Invalid upload response');

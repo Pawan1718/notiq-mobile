@@ -9,6 +9,9 @@ class InboxMediaRules {
   };
 
   static String? validateFile(String name, int bytes) {
+    if (name.contains('/') || name.contains('\\') || name.runes.any((c) => c < 32 || c == 127)) {
+      return 'Invalid attachment filename.';
+    }
     final ext = name.split('.').last.toLowerCase();
     final limit = limits[ext];
     if (!name.contains('.') || limit == null) return 'Unsupported attachment type.';
@@ -24,6 +27,19 @@ class InboxMediaRules {
     }
     return body.length > 1024 ? 'Maximum 1024 characters for a media caption.' : null;
   }
+
+  static Stream<List<int>> checkedStream(Stream<List<int>> source, int expected) async* {
+    var received = 0;
+    await for (final chunk in source) {
+      received += chunk.length;
+      if (received > expected) throw const FormatException('File size changed');
+      yield chunk;
+    }
+    if (received != expected) throw const FormatException('Incomplete file');
+  }
+
+  static double? uploadFraction(int sent, int total) =>
+      total <= 0 ? null : (sent / total).clamp(0.0, 1.0).toDouble();
 
   static Uri? safeUri(String value) {
     if (value.contains(RegExp(r'\s'))) return null;
