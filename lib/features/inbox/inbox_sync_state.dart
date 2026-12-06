@@ -100,7 +100,7 @@ class InboxConnectionNotice extends ConsumerWidget {
         child: Row(children: [
           const Icon(Icons.sync_problem, size: 16),
           const SizedBox(width: 8),
-          Expanded(child: Text(label)),
+          Expanded(child: Text(label, style: Theme.of(context).textTheme.bodySmall)),
           TextButton(onPressed: () => ref.read(inboxRealtimeServiceProvider).resume(),
             child: const Text('Sync')),
         ]),

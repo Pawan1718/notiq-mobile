@@ -416,7 +416,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     final colors = theme.colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Notiq'),
+        title: const Text('Notiq', maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           const NotificationBell(),
           IconButton(
@@ -523,7 +523,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                     itemBuilder: (_) => [
                       const PopupMenuItem(value: -1, child: Text('All tags')),
                       ...items.map((tag) => PopupMenuItem(
-                        value: tag.id, child: Text(tag.name),
+                        value: tag.id, child: Text(tag.name, maxLines: 2, overflow: TextOverflow.ellipsis),
                       )),
                     ],
                     child: Chip(label: Text(selectedTagId == null

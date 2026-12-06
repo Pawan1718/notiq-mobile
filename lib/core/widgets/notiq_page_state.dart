@@ -35,7 +35,9 @@ class NotiqPageState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (isLoading) {
-      return Center(child: Semantics(label: 'Loading', child: const CircularProgressIndicator()));
+      return const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        CircularProgressIndicator(semanticsLabel: 'Loading'), SizedBox(height: 12), Text('Loading…'),
+      ]));
     }
     final theme = Theme.of(context);
     return Center(
@@ -46,7 +48,7 @@ class NotiqPageState extends StatelessWidget {
           children: [
             Icon(icon, size: 40, color: isError ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant),
             const SizedBox(height: 12),
-            Text(title ?? '', style: theme.textTheme.titleLarge,
+            Text(title ?? '', style: theme.textTheme.titleMedium,
                 textAlign: TextAlign.center),
             if (message != null) ...[
               const SizedBox(height: 8),

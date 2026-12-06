@@ -752,9 +752,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     final colors = theme.colorScheme;
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: 56,
+        toolbarHeight: (56 + (MediaQuery.textScalerOf(context).scale(14) / 14 - 1).clamp(0.0, 1.0) * 24).toDouble(),
         titleSpacing: 0,
         leading: const BackButton(),
+        leadingWidth: 48,
         title: ConversationHeader(
           name: currentConversation == null ? widget.title : conversationDisplayName(currentConversation!),
           channel: channel,
@@ -897,7 +898,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               }
               final items = _sortedMessages;
               final more = _historyGap || (olderPage ?? latest).hasMore;
-              if (items.isEmpty && !more) return NotiqPageState.empty(title: messageSearchOpen ? 'No matching loaded messages' : 'No messages yet', icon: Icons.chat_bubble_outline);
+              if (items.isEmpty && !more) return NotiqPageState.empty(title: messageSearchOpen ? 'No matching loaded messages' : 'No messages yet', message: messageSearchOpen ? 'Try a different search term.' : 'Messages will appear here when this conversation has activity.', icon: Icons.chat_bubble_outline);
               return ConversationTimeline(
                 messages: items,
                 hasMore: more,

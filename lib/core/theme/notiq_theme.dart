@@ -21,8 +21,9 @@ class NotiqTheme {
   static const warning = Color(0xFFF59E0B);
   static const danger = Color(0xFFDC2626);
   static const info = Color(0xFF0284C7);
-  static Color outgoingBubble(ColorScheme s) => s.brightness == Brightness.dark ? s.primary : const Color(0xFFEEEAFE);
-  static Color outgoingText(ColorScheme s) => s.brightness == Brightness.dark ? s.onPrimary : s.onSurface;
+  static Color outgoingBubble(ColorScheme s) => s.brightness == Brightness.dark ? const Color(0xFF302951) : const Color(0xFFEEEAFE);
+  static Color outgoingText(ColorScheme s) => s.brightness == Brightness.dark ? const Color(0xFFF6F3FF) : s.onSurface;
+  static Color readReceipt(ColorScheme s) => s.brightness == Brightness.dark ? const Color(0xFF78E2D3) : const Color(0xFF006F64);
   static Color incomingBubble(ColorScheme s) => s.brightness == Brightness.dark ? s.surfaceContainerLow : s.surface;
 
   static ThemeData light() => _build(Brightness.light);
@@ -41,7 +42,8 @@ class NotiqTheme {
       onPrimary: isDark ? darkCanvas : Colors.white,
       primaryContainer: isDark ? const Color(0xFF2D2951) : const Color(0xFFEEF0FF),
       onPrimaryContainer: isDark ? const Color(0xFFD8D4FF) : const Color(0xFF4F46E5),
-      secondary: teal,
+      secondary: isDark ? const Color(0xFF78E2D3) : const Color(0xFF007C70),
+      onSecondary: isDark ? darkCanvas : Colors.white,
       surface: isDark ? darkSurface : Colors.white,
       surfaceContainerLow: isDark ? const Color(0xFF181E2A) : const Color(0xFFF4F6F8),
       surfaceContainerHighest: isDark ? const Color(0xFF202735) : const Color(0xFFEEF1F5),
@@ -59,6 +61,7 @@ class NotiqTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: isDark ? darkCanvas : canvas,
       splashFactory: InkRipple.splashFactory,
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       appBarTheme: AppBarTheme(
         backgroundColor: isDark ? darkCanvas : canvas,
         foregroundColor: scheme.onSurface,
@@ -147,8 +150,10 @@ class NotiqTheme {
           fontWeight: FontWeight.w700,
           letterSpacing: -0.4,
         ),
-        bodyMedium: TextStyle(color: scheme.onSurface),
-        bodySmall: TextStyle(color: subtle),
+        titleMedium: TextStyle(color: scheme.onSurface, fontSize: 16, fontWeight: FontWeight.w600),
+        bodyMedium: TextStyle(color: scheme.onSurface, fontSize: 14, height: 1.35),
+        bodySmall: TextStyle(color: subtle, fontSize: 12, height: 1.3),
+        labelSmall: TextStyle(color: subtle, fontSize: 11, fontWeight: FontWeight.w500),
       ),
     );
   }

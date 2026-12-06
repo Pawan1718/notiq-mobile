@@ -70,16 +70,18 @@ class ConversationTile extends StatelessWidget {
     final media = previewMediaIcon(item.preview);
     final time = formatConversationTime(item.lastMessageAtUtc);
     final status = item.status == 2 ? 'Resolved' : item.status == 3 ? 'Pending' : null;
-    return InkWell(
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final compact = MediaQuery.sizeOf(context).width < 340 || textScale > 1.35;
+    return MergeSemantics(child: InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         child: Row(children: [
           SizedBox(
-            width: 48, height: 48,
+            width: compact ? 40 : 48, height: compact ? 40 : 48,
             child: Stack(children: [
-              CircleAvatar(radius: 23, backgroundColor: colors.primaryContainer,
+              CircleAvatar(radius: compact ? 19 : 23, backgroundColor: colors.primaryContainer,
                 child: Text(conversationInitials(name), maxLines: 1,
                   style: TextStyle(color: colors.onPrimaryContainer, fontWeight: FontWeight.w600))),
               Positioned(right: 0, bottom: 0, child: Semantics(
@@ -98,7 +100,7 @@ class ConversationTile extends StatelessWidget {
             Row(children: [
               Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: unread ? FontWeight.w700 : FontWeight.w600))),
+                  fontSize: 15, fontWeight: unread ? FontWeight.w700 : FontWeight.w600))),
               if (item.isPinned) Padding(
                 padding: const EdgeInsets.only(left: 4),
                 child: Icon(Icons.push_pin, size: 14, color: colors.primary, semanticLabel: 'Pinned'),
@@ -123,7 +125,7 @@ class ConversationTile extends StatelessWidget {
           ])),
           const SizedBox(width: 8),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 100),
+            constraints: BoxConstraints(maxWidth: compact ? 74 : 100),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
               if (time.isNotEmpty) Text(time, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall?.copyWith(
@@ -136,6 +138,6 @@ class ConversationTile extends StatelessWidget {
           ),
         ]),
       ),
-    );
+    ));
   }
 }

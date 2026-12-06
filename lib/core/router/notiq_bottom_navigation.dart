@@ -25,8 +25,10 @@ class NotiqBottomNavigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
     return NavigationBar(
-      height: 64,
+      height: (64 + (scale - 1).clamp(0.0, 1.0) * 18).toDouble(),
+      labelBehavior: scale > 1.5 ? NavigationDestinationLabelBehavior.onlyShowSelected : NavigationDestinationLabelBehavior.alwaysShow,
       elevation: 0,
       selectedIndex: selectedIndex,
       onDestinationSelected: onSelected,

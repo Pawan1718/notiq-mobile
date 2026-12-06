@@ -48,10 +48,12 @@ class MessageComposer extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final allowed = enabled && !busy && !blocked && !dictating && !startingDictation;
+    final compact = MediaQuery.sizeOf(context).width < 360 || MediaQuery.textScalerOf(context).scale(14) > 19;
     return Material(
       color: colors.surface,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 5, 8, 8),
+      child: Container(
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: colors.outlineVariant))),
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (attachment != null)
             ListTile(dense: true, contentPadding: EdgeInsets.zero,
@@ -61,6 +63,9 @@ class MessageComposer extends StatelessWidget {
               trailing: IconButton(tooltip: 'Remove attachment', onPressed: busy || blocked ? null : onRemoveAttachment,
                 icon: const Icon(Icons.close)),
             ),
+          if (!enabled)
+            Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 4), child: Align(alignment: Alignment.centerLeft,
+              child: Text(hint, style: Theme.of(context).textTheme.bodySmall))),
           if (!enabled && onTemplate != null)
             Align(alignment: Alignment.centerLeft, child: TextButton.icon(
               onPressed: busy || blocked ? null : onTemplate,
@@ -78,9 +83,11 @@ class MessageComposer extends StatelessWidget {
                     case 'quick': onQuickReplies?.call(); break;
                     case 'template': onTemplate?.call(); break;
                     case 'dictation': onDictation?.call(); break;
+                    case 'emoji': _emoji(context); break;
                   }
                 },
                 itemBuilder: (_) => [
+                  if (enabled && compact) PopupMenuItem(value: 'emoji', child: const Text('Emoji')),
                   if (enabled && onAttachment != null) const PopupMenuItem(value: 'attachment', child: Text('Attach file')),
                   if (enabled && onQuickReplies != null) const PopupMenuItem(value: 'quick', child: Text('Quick replies')),
                   if (onTemplate != null) const PopupMenuItem(value: 'template', child: Text('Approved templates')),
@@ -89,22 +96,27 @@ class MessageComposer extends StatelessWidget {
               ),
             Expanded(child: TextField(
               focusNode: focusNode,
-              controller: controller, enabled: enabled && !sending && !blocked,
-              minLines: 1, maxLines: 5, textCapitalization: TextCapitalization.sentences,
+              controller: controller, enabled: enabled && !busy && !blocked,
+              minLines: 1, maxLines: compact ? 3 : 5, textCapitalization: TextCapitalization.sentences,
+              keyboardType: TextInputType.multiline, textInputAction: TextInputAction.newline,
               decoration: InputDecoration(
-                hintText: hint, isDense: true,
+                hintText: enabled ? hint : 'Message', isDense: true,
+                filled: true, fillColor: colors.surfaceContainerLow,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                suffixIcon: IconButton(
+                suffixIcon: compact ? null : IconButton(
                   tooltip: 'Emoji', onPressed: allowed ? () => _emoji(context) : null,
                   icon: const Icon(Icons.emoji_emotions_outlined),
                 ),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: colors.outlineVariant)),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: colors.primary, width: 1.5)),
               ),
             )),
             const SizedBox(width: 6),
             ValueListenableBuilder<TextEditingValue>(valueListenable: controller,
               builder: (context, value, _) => IconButton.filled(
                 tooltip: sending ? 'Sending reply' : 'Send reply',
+                style: IconButton.styleFrom(minimumSize: const Size(48, 48), shape: const CircleBorder()),
                 onPressed: composerCanSend(text: value.text, hasAttachment: attachment != null,
                   enabled: enabled, busy: busy || dictating || startingDictation, blocked: blocked) ? onSend : null,
                 icon: sending ? SizedBox(width: 18, height: 18,

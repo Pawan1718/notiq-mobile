@@ -23,11 +23,12 @@ class InboxChannelFilterBar extends StatelessWidget {
           final label = channel == null ? 'All Channels' :
               channel == InboxChannel.website ? 'Website Chat' : InboxChannel.label(channel);
           return ChoiceChip(
-            label: Text(count != null && count > 0 ? '$label · $count' : label),
+            label: Text(count != null && count > 0 ? '$label · ${count > 99 ? '99+' : count}' : label),
             selected: selected == channel,
             onSelected: (_) => onSelected(channel),
             showCheckmark: false,
-            visualDensity: VisualDensity.compact,
+            visualDensity: VisualDensity.standard,
+            materialTapTargetSize: MaterialTapTargetSize.padded,
           );
         }),
     ]);
@@ -53,7 +54,8 @@ class InboxConversationFilterBar extends StatelessWidget {
         }),
         selected: selected == filter,
         onSelected: (_) => onSelected(filter),
-        visualDensity: VisualDensity.compact,
+        visualDensity: VisualDensity.standard,
+        materialTapTargetSize: MaterialTapTargetSize.padded,
         showCheckmark: false,
       ),
     if (extra != null) extra!,

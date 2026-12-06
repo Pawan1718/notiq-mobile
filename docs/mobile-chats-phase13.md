@@ -1,0 +1,5 @@
+# Phase 13 — UI/UX source review
+- Preserve official Notiq violet/teal branding, system fonts and Material 3; darker violet outbound surface in dark mode, high-contrast receipt accents, explicit read/failed/cancelled status labels, larger message text and metadata.
+- Responsive chat rows, header and bottom navigation for narrow screens/larger text; compact composer retains send and tools, moves emoji to tools on small screens, clearly shows disabled reason, respects keyboard multiline input.
+- Padded chip hit targets, bounded badge values, tooltips and semantic customer/header labels. Loading state has textual indicator; empty state provides next-action guidance. Existing app routes and business capabilities retained.
+- Review is source-level only. Added contrast and narrow-composer test source, not executed. No device screenshots, pixel-level comparison, TalkBack/VoiceOver testing or full WCAG compliance verification. Tablet/landscape/large-text and keyboard stress testing remain for Phase 14. No new dependencies, backend changes or main merge.

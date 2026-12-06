@@ -44,16 +44,17 @@ class InboxMessageBubble extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final outbound = message.outbound;
     final foreground = outbound ? NotiqTheme.outgoingText(colors) : colors.onSurface;
-    final muted = foreground.withValues(alpha: .78);
+    final muted = foreground.withValues(alpha: .85);
     final label = inboxDeliveryLabel(message.status);
     final icon = inboxDeliveryIcon(message.status);
     final quoted = message.quotedMessage;
     final sender = message.senderLabel;
     final width = MediaQuery.sizeOf(context).width;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     return Align(
       alignment: outbound ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: (width * (width < 360 ? .90 : .82)).clamp(0.0, 560.0).toDouble()),
+        constraints: BoxConstraints(maxWidth: (width * (width < 360 || scale > 1.35 ? .92 : .82)).clamp(0.0, 560.0).toDouble()),
         child: GestureDetector(
           onLongPress: message.content.trim().isEmpty ? null : () => _copyMenu(context),
           child: Container(
@@ -71,7 +72,7 @@ class InboxMessageBubble extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (sender != null) Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text(sender, style: TextStyle(color: foreground, fontSize: 11, fontWeight: FontWeight.w700)),
+              child: Text(sender, style: TextStyle(color: foreground, fontSize: 12, fontWeight: FontWeight.w700)),
             ),
             if (quoted != null)
               Container(
@@ -92,7 +93,7 @@ class InboxMessageBubble extends StatelessWidget {
               Text(message.campaignHeader, style: TextStyle(color: foreground, fontWeight: FontWeight.w700)),
             if (message.content.isNotEmpty || !message.hasAttachment)
               Text(message.content.isEmpty ? '[Non-text message]' : message.content,
-                style: TextStyle(color: foreground, height: 1.35, fontSize: 14)),
+                style: TextStyle(color: foreground, height: 1.4, fontSize: 15)),
             if (message.hasAttachment) InboxMediaView(message: message, foreground: foreground),
             if (!message.hasAttachment && message.content.isEmpty && message.messageType.isNotEmpty)
               Text(message.messageType, style: TextStyle(fontSize: 11, color: muted)),
@@ -105,12 +106,12 @@ class InboxMessageBubble extends StatelessWidget {
             Align(alignment: Alignment.centerRight, widthFactor: 1,
               child: Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (message.createdAt != null)
-                  Text(DateFormat('h:mm a').format(message.createdAt!.toLocal()), style: TextStyle(fontSize: 10, color: muted)),
+                  Text(DateFormat('h:mm a').format(message.createdAt!.toLocal()), style: TextStyle(fontSize: 11, color: muted)),
                 if (outbound && label != null)
                   Semantics(label: label, excludeSemantics: true,
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (icon != null) Icon(icon, size: 14, color: label == 'Read' ? colors.secondary : muted),
-                      if (icon == null || label == 'Failed' || label == 'Queued' || label == 'Processing' || label == 'Scheduled')
+                      if (icon != null) Icon(icon, size: 14, color: label == 'Read' ? NotiqTheme.readReceipt(colors) : muted),
+                      if (icon == null || const ['Read', 'Failed', 'Cancelled', 'Queued', 'Processing', 'Scheduled'].contains(label))
                         Text(label, style: TextStyle(fontSize: 10, color: muted)),
                     ]),
                   ),
