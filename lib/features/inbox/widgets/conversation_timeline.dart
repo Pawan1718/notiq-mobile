@@ -31,7 +31,7 @@ String messageDayLabel(DateTime date, {DateTime? now}) {
 }
 
 class ConversationTimeline extends StatefulWidget {
-  const ConversationTimeline({super.key, required this.messages,
+  const ConversationTimeline({super.key, required this.messages, this.currentAgentName,
     required this.hasMore, required this.loadingOlder, this.historyError,
     required this.searching, this.unreadBoundaryId,
     required this.unreadBoundaryIncomplete, required this.jumpRequest,
@@ -39,6 +39,7 @@ class ConversationTimeline extends StatefulWidget {
     required this.onLoadOlder, required this.onLatestVisible});
 
   final List<InboxMessage> messages;
+  final String? currentAgentName;
   final bool hasMore, loadingOlder, searching, unreadBoundaryIncomplete,
       hasFreshHistory, historyGap;
   final String? historyError;
@@ -255,7 +256,7 @@ class _ConversationTimelineState extends State<ConversationTimeline> {
                       _TimelineLabel(messageDayLabel(date)),
                     if (!widget.searching && message.id == widget.unreadBoundaryId)
                       const _TimelineLabel('Unread messages', emphasis: true),
-                    InboxMessageBubble(message: message),
+                    InboxMessageBubble(message: message, currentAgentName: widget.currentAgentName),
                   ],
                 ),
               );

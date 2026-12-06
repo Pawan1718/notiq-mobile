@@ -767,7 +767,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(accountProfileProvider);
+    final agentName = ref.watch(accountProfileProvider).valueOrNull?.name;
     final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
     ref.listen(inboxHistoryProvider(widget.conversationId), (_, next) {
       final data = next.asData?.value;
@@ -941,6 +941,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               if (items.isEmpty && !more) return NotiqPageState.empty(title: messageSearchOpen ? 'No matching loaded messages' : 'No messages yet', message: messageSearchOpen ? 'Try a different search term.' : 'Messages will appear here when this conversation has activity.', icon: Icons.chat_bubble_outline);
               return ConversationTimeline(
                 messages: items,
+                currentAgentName: agentName,
                 hasMore: more,
                 loadingOlder: loadingOlder,
                 historyError: historyError,

@@ -15,8 +15,9 @@ IconData? inboxDeliveryIcon(Object? status) => switch (inboxDeliveryLabel(status
 };
 
 class InboxMessageBubble extends StatelessWidget {
-  const InboxMessageBubble({super.key, required this.message});
+  const InboxMessageBubble({super.key, required this.message, this.currentAgentName});
   final InboxMessage message;
+  final String? currentAgentName;
   Future<void> _copyMenu(BuildContext context) async {
     final value = message.content.trim();
     if (value.isEmpty) return;
@@ -48,7 +49,14 @@ class InboxMessageBubble extends StatelessWidget {
     final label = inboxDeliveryLabel(message.status);
     final icon = inboxDeliveryIcon(message.status);
     final quoted = message.quotedMessage;
-    final sender = message.senderLabel;
+    final agentName = currentAgentName?.trim().toLowerCase();
+    final senderType = message.senderType.toString().toLowerCase();
+    final isOwnReply = outbound && !message.isCampaign &&
+        (senderType == '3' || senderType == 'agent') &&
+        agentName != null && agentName.isNotEmpty &&
+        message.replyAgentName.trim().toLowerCase() == agentName;
+    final sender = isOwnReply ? null : message.senderLabel;
+    final metadataColor = colors.onSurfaceVariant;
     final width = MediaQuery.sizeOf(context).width;
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     return Align(
@@ -106,13 +114,13 @@ class InboxMessageBubble extends StatelessWidget {
             Align(alignment: Alignment.centerRight, widthFactor: 1,
               child: Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (message.createdAt != null)
-                  Text(DateFormat('h:mm a').format(message.createdAt!.toLocal()), style: TextStyle(fontSize: 11, color: muted)),
+                  Text(DateFormat('h:mm a').format(message.createdAt!.toLocal()), style: TextStyle(fontSize: 11, color: metadataColor)),
                 if (outbound && label != null)
                   Semantics(label: label, excludeSemantics: true,
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (icon != null) Icon(icon, size: 14, color: label == 'Read' ? NotiqTheme.readReceipt(colors) : muted),
+                      if (icon != null) Icon(icon, size: 14, color: metadataColor),
                       if (icon == null || const ['Read', 'Failed', 'Cancelled', 'Queued', 'Processing', 'Scheduled'].contains(label))
-                        Text(label, style: TextStyle(fontSize: 10, color: muted)),
+                        Text(label, style: TextStyle(fontSize: 10, color: metadataColor)),
                     ]),
                   ),
               ]),
