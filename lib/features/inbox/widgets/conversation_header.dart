@@ -13,6 +13,11 @@ class ConversationHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final modeIndicator = switch (mode) {
+      1 => (icon: Icons.smart_toy_outlined, label: 'AI mode'),
+      2 => (icon: Icons.person_outline_rounded, label: 'Human mode'),
+      _ => null,
+    };
     final compact = MediaQuery.sizeOf(context).width < 340;
     return Semantics(button: onTap != null, hint: onTap == null ? null : 'Open customer details', child: InkWell(
       onTap: onTap,
@@ -23,8 +28,19 @@ class ConversationHeader extends StatelessWidget {
         SizedBox(width: compact ? 6 : 9),
         Expanded(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall?.copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
-          Text([InboxChannel.label(channel), if (mode == 1) 'AI', if (mode == 2) 'Human'].join(' · '),
-            maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(child: Text(InboxChannel.label(channel),
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall)),
+            if (modeIndicator != null) ...[
+              const SizedBox(width: 5),
+              Tooltip(
+                message: modeIndicator.label,
+                child: Icon(modeIndicator.icon, size: 14,
+                  color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ]),
         ])),
       ]),
     ));
