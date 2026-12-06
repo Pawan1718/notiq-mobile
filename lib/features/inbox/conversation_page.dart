@@ -17,6 +17,8 @@ import 'widgets/conversation_tile.dart';
 import 'widgets/conversation_header.dart';
 import 'widgets/conversation_timeline.dart';
 import 'widgets/message_composer.dart';
+import 'widgets/inbox_contact_timeline.dart';
+import '../../core/auth/auth_controller.dart';
 import 'new_chat_page.dart';
 
 class ConversationPage extends ConsumerStatefulWidget {
@@ -189,9 +191,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     unawaited(markRead(quiet: true));
   }
 
+  bool get _canReplyAsCurrentUser => currentConversation?.canReplyAs(ref.read(accountProfileProvider).valueOrNull?.userId) == true;
+  bool get _assignedElsewhere => currentConversation?.assignedToAnother(ref.read(accountProfileProvider).valueOrNull?.userId) == true;
+
   Future<void> openDetails([InboxDetailsSection section = InboxDetailsSection.all]) async {
     final conversation = currentConversation;
-    if (conversation == null) return;
+    if (conversation == null || sending || uploading || dictating || startingDictation) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -229,6 +234,69 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       ref.invalidate(inboxUnreadCountsProvider);
     } catch (_) {
       if (mounted) setState(() => error = 'Could not update conversation. Check access and retry.');
+    } finally {
+      if (mounted) setState(() => updatingConversation = false);
+    }
+  }
+
+  Future<void> openCustomerTimeline() async {
+    InboxPlaybackCoordinator.stop();
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => InboxContactTimeline(conversationId: widget.conversationId),
+    ));
+  }
+
+  Future<void> openAiAssist() async {
+    final item = currentConversation;
+    if (item == null || !item.canAssist || sending || uploading || dictating ||
+        startingDictation || updatingConversation || _replyUnconfirmed) return;
+    setState(() { updatingConversation = true; error = null; });
+    try {
+      final result = await ref.read(inboxRepositoryProvider).assist(item.id, item.channel);
+      if (!mounted) return;
+      final draft = await showModalBottomSheet<String>(
+        context: context, isScrollControlled: true, showDragHandle: true,
+        builder: (sheet) => SafeArea(child: FractionallySizedBox(
+          heightFactor: .8, child: ListView(padding: const EdgeInsets.all(16), children: [
+            Text('AI assistance', style: Theme.of(sheet).textTheme.titleLarge),
+            const Text('Review suggestions before sending. Nothing is sent automatically.'),
+            for (final entry in [
+              ('Summary', result.summary), ('Customer intent', result.intent),
+              ('Next action', result.nextAction), ('Suggested reply', result.suggestedReply),
+            ])
+              if (entry.$2.trim().isNotEmpty) Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(entry.$1, style: Theme.of(sheet).textTheme.titleSmall),
+                  SelectableText(entry.$2),
+                ]),
+              ),
+            if (result.unavailableReason.isNotEmpty) Text(result.unavailableReason),
+            if (result.requiresHumanReview && result.suggestedReply.trim().isNotEmpty)
+              FilledButton(onPressed: () => Navigator.pop(sheet, result.suggestedReply),
+                child: const Text('Use as editable draft')),
+          ]),
+        )),
+      );
+      if (!mounted || draft == null) return;
+      if (!_canReplyAsCurrentUser || !_windowKnownOpen || _replyUnconfirmed) {
+        setState(() => error = 'Switch to Human mode, check assignment and messaging window before using a draft.');
+        return;
+      }
+      if (controller.text.trim().isNotEmpty) {
+        final accepted = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+          title: const Text('Replace current draft?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Replace')),
+          ],
+        ));
+        if (!mounted || accepted != true || !_canReplyAsCurrentUser || !_windowKnownOpen) return;
+      }
+      controller.text = draft;
+      controller.selection = TextSelection.collapsed(offset: draft.length);
+    } catch (_) {
+      if (mounted) setState(() => error = 'AI assistance unavailable. Check workspace setup and permissions.');
     } finally {
       if (mounted) setState(() => updatingConversation = false);
     }
@@ -297,7 +365,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 
   Future<void> toggleDictation() async {
-    if (startingDictation || sending || currentConversation?.canReply != true) return;
+    if (startingDictation || sending || !_canReplyAsCurrentUser) return;
     if (dictating) { await recognizer.stop(); if (mounted) setState(() => dictating = false); return; }
     final generation = ++dictationGeneration;
     setState(() { startingDictation = true; error = null; });
@@ -319,7 +387,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       await recognizer.listen(
         onResult: (result) {
           if (!mounted || generation != dictationGeneration || !result.finalResult ||
-              sending || currentConversation?.canReply != true) {
+              sending || !_canReplyAsCurrentUser) {
             return;
           }
           final transcript = result.recognizedWords.trim();
@@ -369,7 +437,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   Future<void> chooseAttachment(List<String> extensions) async {
     if (uploading || sending || channel != InboxChannel.whatsapp ||
-        currentConversation?.canReply != true || !_windowKnownOpen) return;
+        !_canReplyAsCurrentUser || !_windowKnownOpen) return;
     setState(() { uploading = true; error = null; uploadProgress = null; });
     CancelToken? token;
     try {
@@ -383,7 +451,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       if (validation != null) { setState(() => error = validation); return; }
       final stream = file.readStream;
       if (stream == null) { setState(() => error = 'Cannot read selected file.'); return; }
-      if (currentConversation?.canReply != true || !_windowKnownOpen) {
+      if (!_canReplyAsCurrentUser || !_windowKnownOpen) {
         setState(() => error = 'Reply window or permissions changed.');
         return;
       }
@@ -439,7 +507,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   Future<void> openApprovedTemplate() async {
     final item = currentConversation;
     if (item == null || !_hasTemplateContext || sending || uploading ||
-        dictating || startingDictation || _replyUnconfirmed) return;
+        dictating || startingDictation || _replyUnconfirmed || _assignedElsewhere) return;
     final queued = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => NewChatPage(conversation: item)),
     );
@@ -457,7 +525,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       setState(() => error = 'WhatsApp reply window is closed or unverified. Use an approved template.');
       return;
     }
-    if ((body.isEmpty && attachment == null) || sending || uploading || dictating || startingDictation || currentConversation?.canReply != true) return;
+    if ((body.isEmpty && attachment == null) || sending || uploading || dictating || startingDictation || !_canReplyAsCurrentUser) return;
     if (channel == InboxChannel.whatsapp) {
       final validation = InboxMediaRules.validateBody(body, attachment?.mime);
       if (validation != null) { setState(() => error = validation); return; }
@@ -509,6 +577,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(accountProfileProvider);
     final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
     ref.listen(inboxHistoryProvider(widget.conversationId), (_, next) {
       final data = next.asData?.value;
@@ -549,6 +618,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                 case 'assignment': openDetails(InboxDetailsSection.assignment); break;
                 case 'mode': openDetails(InboxDetailsSection.mode); break;
                 case 'tags': openDetails(InboxDetailsSection.tags); break;
+                case 'notes': openDetails(InboxDetailsSection.notes); break;
+                case 'timeline': openCustomerTimeline(); break;
+                case 'assist': openAiAssist(); break;
                 case 'read': markRead(); break;
                 case 'pin':
                 case 'status': updateConversationAction(action); break;
@@ -560,6 +632,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                 const PopupMenuItem(value: 'customer', child: Text('Customer details')),
               const PopupMenuItem(value: 'search', child: Text('Search conversation')),
               const PopupMenuItem(value: 'media', child: Text('Media & documents')),
+              if (currentConversation != null)
+                const PopupMenuItem(value: 'timeline', child: Text('Customer timeline')),
+              if (currentConversation?.canUseNotes == true)
+                PopupMenuItem(value: 'notes', enabled: !updatingConversation && !sending && !uploading, child: const Text('Internal notes')),
+              if (currentConversation?.canAssist == true)
+                PopupMenuItem(value: 'assist', enabled: !updatingConversation && !sending && !uploading && !_replyUnconfirmed, child: const Text('AI assistance')),
               if (currentConversation?.canCollaborate == true)
                 PopupMenuItem(value: 'assignment', enabled: !updatingConversation && !markingRead, child: const Text('Assign conversation')),
               if (currentConversation?.canCollaborate == true)
@@ -694,20 +772,21 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             ),
           MessageComposer(
             controller: controller,
-            enabled: currentConversation?.canReply == true && _windowKnownOpen,
+            enabled: _canReplyAsCurrentUser && _windowKnownOpen,
             busy: sending || uploading || updatingConversation,
             sending: sending,
             blocked: _replyUnconfirmed,
             dictating: dictating,
             startingDictation: startingDictation,
-            hint: currentConversation?.canReply != true ? 'Switch to Human mode' :
+            hint: _assignedElsewhere ? 'Assigned to another agent' :
+                !_canReplyAsCurrentUser ? 'Switch to Human mode' :
                 !_windowKnownOpen ? 'Use an approved template' : 'Message',
             attachment: attachment,
             onRemoveAttachment: () => setState(() => attachment = null),
             onSend: sendReply,
             onAttachment: channel == InboxChannel.whatsapp ? openAttachmentMenu : null,
             onQuickReplies: channel == InboxChannel.whatsapp ? insertQuickReply : null,
-            onTemplate: _hasTemplateContext ? openApprovedTemplate : null,
+            onTemplate: _hasTemplateContext && !_assignedElsewhere ? openApprovedTemplate : null,
             onDictation: toggleDictation,
           ),
         ]),

@@ -24,7 +24,7 @@ class InboxConversation {
       required this.contactName,
       required this.phoneNumber,
       required this.preview,
-      required this.unreadCount, required this.status, required this.mode, required this.assignedUserId, required this.assignedUserName, required this.tags, required this.lastMessageAtUtc, this.isPinned = false, this.slaOverdue = false, this.contactId, this.providerSettingId});
+      required this.unreadCount, required this.status, required this.mode, required this.assignedUserId, required this.assignedUserName, required this.tags, required this.lastMessageAtUtc, this.isPinned = false, this.slaOverdue = false, this.contactId, this.providerSettingId, this.internalNotes});
   final int id;
   final int channel;
   final String contactName;
@@ -42,9 +42,14 @@ class InboxConversation {
   final DateTime? lastMessageAtUtc;
   final bool isPinned, slaOverdue;
   final int? contactId, providerSettingId;
+  final String? internalNotes;
+  bool get canUseNotes => channel == InboxChannel.whatsapp;
+  bool get canAssist => canCollaborate;
+  bool assignedToAnother(int? userId) => assignedUserId != null && assignedUserId != userId;
+  bool canReplyAs(int? userId) => canReply && !assignedToAnother(userId);
   bool get canPin => canCollaborate;
 
-  InboxConversation withMode(int value) => InboxConversation(id: id, channel: channel, contactName: contactName, phoneNumber: phoneNumber, preview: preview, unreadCount: unreadCount, status: status, mode: value, assignedUserId: assignedUserId, assignedUserName: assignedUserName, tags: tags, lastMessageAtUtc: lastMessageAtUtc, isPinned: isPinned, slaOverdue: slaOverdue, contactId: contactId, providerSettingId: providerSettingId);
+  InboxConversation withMode(int value) => InboxConversation(id: id, channel: channel, contactName: contactName, phoneNumber: phoneNumber, preview: preview, unreadCount: unreadCount, status: status, mode: value, assignedUserId: assignedUserId, assignedUserName: assignedUserName, tags: tags, lastMessageAtUtc: lastMessageAtUtc, isPinned: isPinned, slaOverdue: slaOverdue, contactId: contactId, providerSettingId: providerSettingId, internalNotes: internalNotes);
 
   factory InboxConversation.fromJson(Object? data) {
     if (data is! Map<String, dynamic>) {
@@ -67,6 +72,7 @@ class InboxConversation {
       slaOverdue: data['slaOverdue'] == true,
       contactId: int.tryParse('${data['contactId']}'),
       providerSettingId: int.tryParse('${data['providerSettingId']}'),
+      internalNotes: data['internalNotes'] is String ? data['internalNotes'] as String : null,
     );
   }
 }
@@ -179,6 +185,25 @@ class InboxMessage {
   }
 }
 
+class InboxAssistResult {
+  const InboxAssistResult({required this.suggestedReply, required this.summary,
+    required this.intent, required this.nextAction, required this.unavailableReason,
+    required this.requiresHumanReview});
+  final String suggestedReply, summary, intent, nextAction, unavailableReason;
+  final bool requiresHumanReview;
+  factory InboxAssistResult.fromJson(Object? raw) {
+    if (raw is! Map) throw const FormatException('AI assist response missing');
+    return InboxAssistResult(
+      suggestedReply: raw['suggestedReply']?.toString() ?? '',
+      summary: raw['conversationSummary']?.toString() ?? '',
+      intent: raw['customerIntent']?.toString() ?? '',
+      nextAction: raw['nextAction']?.toString() ?? '',
+      unavailableReason: raw['unavailableReason']?.toString() ?? '',
+      requiresHumanReview: raw['requiresHumanReview'] == true,
+    );
+  }
+}
+
 class InboxTag {
   const InboxTag({required this.id, required this.name});
   final int id;
@@ -200,14 +225,16 @@ class InboxAssignee {
 }
 
 class InboxQuickReply {
-  const InboxQuickReply({required this.id, required this.title, required this.body});
+  const InboxQuickReply({required this.id, required this.title, required this.body, this.shortcut = ''});
   final int id;
   final String title;
   final String body;
+  final String shortcut;
   factory InboxQuickReply.fromJson(Map<String, dynamic> data) => InboxQuickReply(
     id: (data['id'] as num).toInt(),
     title: data['title']?.toString() ?? '',
     body: data['body']?.toString() ?? '',
+    shortcut: data['shortcut']?.toString() ?? '',
   );
 }
 
@@ -261,7 +288,8 @@ InboxConversation? applyInboxConversationUpdate(InboxConversation old, Map<Strin
       isPinned: p['ispinned'] is bool ? p['ispinned'] as bool : old.isPinned,
       slaOverdue: p['slaoverdue'] is bool ? p['slaoverdue'] as bool : old.slaOverdue,
       contactId: int.tryParse('${p['contactid']}') ?? old.contactId,
-      providerSettingId: old.providerSettingId,
+      providerSettingId: int.tryParse('${p['providersettingid']}') ?? old.providerSettingId,
+      internalNotes: p['internalnotes'] is String ? p['internalnotes'] as String : old.internalNotes,
     );
   } catch (_) { return null; }
 }

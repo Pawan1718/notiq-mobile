@@ -163,7 +163,10 @@ class InboxRepository {
       _updateConversation(id, 'status', {'status': status}, channel);
 
   Future<InboxConversation> updateMode(int id, int mode, {int channel = InboxChannel.whatsapp, InboxConversation? current}) async {
-    if (channel == InboxChannel.whatsapp) return _updateConversation(id, 'mode', {'mode': mode}, channel);
+    if (channel == InboxChannel.whatsapp) {
+      if (mode == 1) await verifyWhatsAppAiReadiness();
+      return _updateConversation(id, 'mode', {'mode': mode}, channel);
+    }
     if (current == null || current.id != id || current.channel != channel) throw StateError('Conversation context required');
     final base = inboxActionPath(channel);
     if (channel != InboxChannel.website && mode == 2) {
@@ -180,6 +183,72 @@ class InboxRepository {
     );
     if (response.data != true) throw StateError('Mode change not confirmed');
     return current.withMode(mode);
+  }
+
+  Future<InboxTag> createTag(String name) async {
+    final value = name.trim();
+    if (value.isEmpty || value.length > 80) throw ArgumentError('Invalid tag name');
+    final response = await _api.mutate<InboxTag>('$inboxBasePath/tags', 'POST',
+      (raw) => InboxTag.fromJson(Map<String, dynamic>.from(raw as Map)),
+      payload: {'name': value});
+    if (response.data == null) throw const FormatException('Tag not confirmed');
+    return response.data!;
+  }
+
+  Future<InboxQuickReply> saveQuickReply({int? id, required String title, required String shortcut, required String body}) async {
+    final t = title.trim(), b = body.trim();
+    final key = '/${shortcut.trim().replaceFirst(RegExp(r'^/+'), '')}';
+    if (t.isEmpty || t.length > 100 || b.isEmpty || b.length > 4096 || key.length < 2 || key.length > 50) {
+      throw ArgumentError('Invalid quick reply');
+    }
+    final response = await _api.mutate<InboxQuickReply>('$inboxBasePath/quick-replies', 'POST',
+      (raw) => InboxQuickReply.fromJson(Map<String, dynamic>.from(raw as Map)),
+      payload: {if (id != null) 'id': id, 'title': t, 'shortcut': key, 'body': b});
+    if (response.data == null) throw const FormatException('Quick reply not confirmed');
+    return response.data!;
+  }
+
+  Future<InboxConversation> updateInternalNotes(int id, String notes) {
+    if (notes.length > 4000) throw ArgumentError('Maximum 4000 characters');
+    return _updateConversation(id, 'internal-notes', {'notes': notes}, InboxChannel.whatsapp);
+  }
+
+  Future<InboxAssistResult> assist(int id, int channel) async {
+    if (!const [InboxChannel.whatsapp, InboxChannel.instagram, InboxChannel.messenger].contains(channel)) {
+      throw UnsupportedError('AI assist unavailable for channel');
+    }
+    final path = '${inboxActionPath(channel)}/$id';
+    Map<String, dynamic> parse(Object? raw) => Map<String, dynamic>.from(raw as Map);
+    final response = channel == InboxChannel.whatsapp
+        ? await _api.get<Map<String, dynamic>>('$path/assist', parse)
+        : await _api.mutate<Map<String, dynamic>>('$path/ai/assist', 'POST', parse);
+    final data = response.data;
+    if (data == null || (channel != InboxChannel.whatsapp &&
+        int.tryParse('${data['conversationId']}') != id)) {
+      throw const FormatException('AI assist response mismatch');
+    }
+    final result = InboxAssistResult.fromJson(data);
+    if (!result.requiresHumanReview) throw StateError('Human review required');
+    return result;
+  }
+
+  Future<void> verifyWhatsAppAiReadiness() async {
+    Map<String, dynamic> parse(Object? raw) => Map<String, dynamic>.from(raw as Map);
+    final settings = await _api.get<Map<String, dynamic>>('/api/ai/krag-settings', parse);
+    final approval = await _api.get<Map<String, dynamic>>('/api/ai/krag-settings/managed/status', parse);
+    if (settings.data?['autoReplyEnabled'] != true || approval.data?['enabled'] != true ||
+        (approval.data?['whatsAppBlocker']?.toString().trim().isNotEmpty ?? false)) {
+      throw StateError('Workspace WhatsApp AI is not ready');
+    }
+  }
+
+  Future<InboxHistoryPage> contactTimeline(int id, {int? beforeMessageId}) async {
+    final response = await _api.get<InboxHistoryPage>(
+      '$unifiedInboxPath/$id/contact-timeline?${Uri(queryParameters: {
+        'pageSize': '50', if (beforeMessageId != null) 'beforeMessageId': '$beforeMessageId',
+      }).query}', InboxHistoryPage.fromJson);
+    if (response.data == null) throw const FormatException('Customer timeline missing');
+    return response.data!;
   }
 
   Future<InboxConversation> updateTags(int id, List<int> tagIds) =>

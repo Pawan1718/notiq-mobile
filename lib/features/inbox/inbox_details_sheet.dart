@@ -5,8 +5,10 @@ import 'inbox_repository.dart';
 import 'inbox_channel_availability.dart';
 import '../../core/auth/auth_controller.dart';
 import 'widgets/conversation_tile.dart';
+import '../contacts/contact_repository.dart';
+import '../../core/realtime/inbox_realtime_service.dart';
 
-enum InboxDetailsSection { all, customer, assignment, mode, tags }
+enum InboxDetailsSection { all, customer, assignment, mode, tags, notes }
 
 /// Conversation collaboration controls backed by existing Notiq API routes.
 class InboxDetailsSheet extends ConsumerStatefulWidget {
@@ -28,13 +30,21 @@ class InboxDetailsSheet extends ConsumerStatefulWidget {
 class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
   late InboxConversation conversation;
   bool saving = false;
+  late final TextEditingController notes;
+  String? notesBaseline;
+  bool notesConflict = false;
   String? error;
 
   @override
   void initState() {
     super.initState();
     conversation = widget.conversation;
+    notesBaseline = conversation.internalNotes;
+    notes = TextEditingController(text: notesBaseline ?? '');
   }
+
+  @override
+  void dispose() { notes.dispose(); super.dispose(); }
 
   Future<void> update(Future<InboxConversation> Function() action) async {
     if (saving) return;
@@ -42,10 +52,43 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
     try {
       final changed = await action();
       if (!mounted) return;
-      setState(() => conversation = changed);
+      setState(() {
+        conversation = changed;
+        if (notes.text == notesBaseline || changed.internalNotes == notes.text.trim()) {
+          notesBaseline = changed.internalNotes;
+          notes.text = notesBaseline ?? '';
+          notesConflict = false;
+        } else if (changed.internalNotes != notesBaseline) {
+          notesConflict = true;
+        }
+      });
       widget.onUpdated(changed);
     } catch (_) {
       if (mounted) setState(() => error = 'Could not update conversation. Check permissions and retry.');
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> createTag() async {
+    if (saving || !conversation.canTag) return;
+    String name = '';
+    final selected = await showDialog<String>(context: context, builder: (dialog) =>
+      AlertDialog(title: const Text('Create conversation tag'),
+        content: TextField(autofocus: true, maxLength: 80, onChanged: (value) => name = value,
+          decoration: const InputDecoration(labelText: 'Tag name')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+          FilledButton(onPressed: () { if (name.trim().isNotEmpty) Navigator.pop(dialog, name.trim()); },
+            child: const Text('Create')),
+        ]));
+    if (!mounted || selected == null || saving) return;
+    setState(() { saving = true; error = null; });
+    try {
+      await ref.read(inboxRepositoryProvider).createTag(selected);
+      if (mounted) ref.invalidate(inboxTagsProvider);
+    } catch (_) {
+      if (mounted) setState(() => error = 'Could not create tag. Check permissions and retry.');
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -58,7 +101,29 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
     final showAssignment = conversation.canCollaborate && (all || widget.section == InboxDetailsSection.assignment);
     final showTags = conversation.canTag && (all || widget.section == InboxDetailsSection.tags);
     final showMode = InboxChannel.supported.contains(conversation.channel) && (all || widget.section == InboxDetailsSection.mode);
-    final owner = isInboxOwner(ref.watch(accountProfileProvider).valueOrNull?.role);
+    final account = ref.watch(accountProfileProvider).valueOrNull;
+    final owner = isInboxOwner(account?.role);
+    final userId = account?.userId;
+    final showNotes = conversation.canUseNotes && (all || widget.section == InboxDetailsSection.notes);
+    final showCustomer = all || widget.section == InboxDetailsSection.customer;
+    final contactId = conversation.contactId;
+    final profile = showCustomer && contactId != null && contactId > 0
+        ? ref.watch(contactDetailProvider(contactId)) : null;
+    ref.listen(inboxRealtimeProvider, (_, next) {
+      final event = next.valueOrNull;
+      if (event?.conversationId != conversation.id || event?.updatedConversation == null) return;
+      final changed = applyInboxConversationUpdate(conversation, event!.updatedConversation!);
+      if (changed == null || saving) return;
+      setState(() {
+        conversation = changed;
+        if (notes.text == (notesBaseline ?? '')) {
+          notesBaseline = changed.internalNotes;
+          notes.text = notesBaseline ?? '';
+        } else if (changed.internalNotes != notesBaseline) {
+          notesConflict = true;
+        }
+      });
+    });
     final assignees = showAssignment ? ref.watch(inboxAssigneesProvider) : const AsyncData<List<InboxAssignee>>([]);
     final tags = showTags ? ref.watch(inboxTagsProvider) : const AsyncData<List<InboxTag>>([]);
     return SafeArea(
@@ -73,7 +138,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   style: Theme.of(context).textTheme.titleLarge)),
               IconButton(
                 tooltip: 'Close details',
-                onPressed: () => Navigator.pop(context),
+                onPressed: saving ? null : () => Navigator.pop(context),
                 icon: const Icon(Icons.close),
               ),
             ]),
@@ -96,6 +161,24 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
               if (conversation.assignedUserName?.isNotEmpty == true)
                 ListTile(contentPadding: EdgeInsets.zero, title: const Text('Assigned agent'),
                   subtitle: Text(conversation.assignedUserName!)),
+              if (profile != null) profile.when(
+                loading: () => const LinearProgressIndicator(),
+                error: (_, __) => TextButton(
+                  onPressed: () => ref.invalidate(contactDetailProvider(contactId!)),
+                  child: const Text('Retry customer profile')),
+                data: (item) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (item.email.isNotEmpty) ListTile(contentPadding: EdgeInsets.zero,
+                    title: const Text('Email'), subtitle: SelectableText(item.email)),
+                  if (item.mobile.isNotEmpty) ListTile(contentPadding: EdgeInsets.zero,
+                    title: const Text('Mobile'), subtitle: SelectableText(item.mobile)),
+                  if (item.whatsapp.isNotEmpty) ListTile(contentPadding: EdgeInsets.zero,
+                    title: const Text('WhatsApp'), subtitle: SelectableText(item.whatsapp)),
+                  ListTile(contentPadding: EdgeInsets.zero, title: const Text('Contact status'),
+                    subtitle: Text(item.active ? 'Active' : 'Inactive')),
+                  ListTile(contentPadding: EdgeInsets.zero, title: const Text('Channel consent settings'),
+                    subtitle: Text('WhatsApp: ${item.whatsappAllowed ? 'Allowed' : 'Not allowed'}\nSMS: ${item.smsAllowed ? 'Allowed' : 'Not allowed'}\nEmail: ${item.emailAllowed ? 'Allowed' : 'Not allowed'}')),
+                ]),
+              ),
               const SizedBox(height: 12),
             ],
             if (all && conversation.canCollaborate) ...[
@@ -129,6 +212,8 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                   channel: conversation.channel, current: conversation));
               },
             ),
+            if (owner && conversation.channel == InboxChannel.whatsapp)
+              const Text('Resuming AI requires workspace WhatsApp AI readiness.'),
             const SizedBox(height: 22),
             ],
             if (showAssignment) ...[
@@ -141,12 +226,14 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                 child: const Text('Retry loading agents'),
               ),
               data: (items) => DropdownButtonFormField<int>(
-                initialValue: items.any((agent) => agent.id == conversation.assignedUserId)
-                    ? conversation.assignedUserId : -1,
+                key: ValueKey(conversation.assignedUserId),
+                initialValue: conversation.assignedUserId ?? -1,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Assigned to'),
                 items: [
                   const DropdownMenuItem(value: -1, child: Text('Unassigned')),
+                  if (conversation.assignedUserId != null && !items.any((a) => a.id == conversation.assignedUserId))
+                    DropdownMenuItem(value: conversation.assignedUserId, child: Text(conversation.assignedUserName ?? 'Current agent')),
                   ...items.map((agent) => DropdownMenuItem(
                     value: agent.id,
                     child: Text(agent.name, overflow: TextOverflow.ellipsis),
@@ -158,8 +245,11 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             ),
             const SizedBox(height: 22),
             ],
+            if (showAssignment && userId != null && userId > 0 && conversation.assignedUserId != userId)
+              OutlinedButton(onPressed: saving ? null : () => update(() => repo.updateAssignment(conversation.id, userId, channel: conversation.channel)), child: const Text('Assign to me')),
             if (showTags) ...[
-            Text('Tags', style: Theme.of(context).textTheme.titleMedium),
+            Row(children: [Expanded(child: Text('Tags', style: Theme.of(context).textTheme.titleMedium)),
+              TextButton.icon(onPressed: saving ? null : createTag, icon: const Icon(Icons.add), label: const Text('New tag'))]),
             const SizedBox(height: 8),
             tags.when(
               loading: () => const LinearProgressIndicator(),
@@ -187,6 +277,37 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                       }).toList(),
                     ),
             ),
+            ],
+            if (showNotes) ...[
+              const SizedBox(height: 16),
+              Text('Internal notes', style: Theme.of(context).textTheme.titleMedium),
+              const Text('Private to your workspace. Never sent to the customer.'),
+              if (notesBaseline == null) const Text('Notes unavailable. Reopen conversation from a refreshed inbox before editing.')
+              else ...[
+                TextField(controller: notes, enabled: !saving && !notesConflict,
+                  minLines: 3, maxLines: 7, maxLength: 4000,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(hintText: 'Add internal notes')),
+                if (notesConflict)
+                  TextButton(onPressed: saving ? null : () => setState(() {
+                    notesBaseline = conversation.internalNotes;
+                    notes.text = notesBaseline ?? '';
+                    notesConflict = false;
+                  }), child: const Text('Notes changed remotely. Reload server notes')),
+                FilledButton(onPressed: saving || notesConflict || notes.text == notesBaseline ? null : () async {
+                  final accepted = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+                    title: const Text('Save internal notes?'),
+                    content: const Text('This replaces the existing shared note for this conversation.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+                      FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Save')),
+                    ],
+                  ));
+                  if (mounted && accepted == true && !notesConflict) {
+                    await update(() => repo.updateInternalNotes(conversation.id, notes.text.trim()));
+                  }
+                }, child: const Text('Save notes')),
+              ],
             ],
             if (saving) const Padding(
               padding: EdgeInsets.only(top: 16),
