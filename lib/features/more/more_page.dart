@@ -7,6 +7,7 @@ import 'workspace_read_pages.dart';
 import 'preferences_help_page.dart';
 import 'profile_page.dart';
 import 'quick_replies_page.dart';
+import '../notifications/notification_page.dart';
 
 /// Business tools directory; only implemented destinations are shown.
 class MorePage extends ConsumerWidget {
@@ -21,6 +22,7 @@ class MorePage extends ConsumerWidget {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         title: const Text('Tools'),
+        actions: const [NotificationBell()],
       ),
       body: SafeArea(
         top: false,
@@ -73,7 +75,9 @@ class MorePage extends ConsumerWidget {
                 _MenuItem('My profile', Icons.person_outline_rounded,
                   'Personal information', page: const ProfilePage()),
                 _MenuItem('Settings', Icons.tune_rounded,
-                  'App appearance', page: PreferencesPage()),
+                  'Appearance & notifications', page: PreferencesPage()),
+                const _MenuItem('Notifications', Icons.notifications_outlined,
+                  'Workspace alerts', route: '/notifications'),
               ],
             ),
             const SizedBox(height: 22),
@@ -160,7 +164,8 @@ class _MenuSection extends StatelessWidget {
                 onTap: () {
                   final item = items[index];
                   if (item.route != null) {
-                    context.go(item.route!);
+                    if (item.route == '/notifications') { context.push(item.route!); }
+                    else { context.go(item.route!); }
                   } else {
                     Navigator.of(context, rootNavigator: true).push<void>(
                       MaterialPageRoute(builder: (_) => item.page!),

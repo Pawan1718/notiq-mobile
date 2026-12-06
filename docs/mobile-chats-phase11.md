@@ -1,0 +1,5 @@
+# Phase 11 — Notifications and settings
+- Tenant-wide notification list, pagination, loaded unread filter, server-confirmed mark read, unread badge and refresh. Foreground polling every 30 seconds, suspended while backgrounded, resumed on app resume. Generic foreground alerts respect device preference. Campaign notifications navigate to native campaign list, logs/webhook notifications open verified Web logs after confirmation. Unknown entities do not navigate.
+- Separate local foreground alert preference and existing local light/dark/system appearance. Workspace notification settings read for authenticated tenants, editable only by Owner/Admin via existing GET/PUT settings API, recheck snapshot before update. No OS push registration contract verified; no push permission or unsupported toggle.
+- Existing account profile plus change password using authenticated endpoint, sign-out after confirmed success, no persisted passwords.
+- Tests added, not executed. No new dependencies or backend changes; no main merge or manual CI. Native logs, background push and runtime/build validation remain pending.

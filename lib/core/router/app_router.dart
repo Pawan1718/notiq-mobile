@@ -9,6 +9,7 @@ import '../../features/inbox/inbox_page.dart';
 import '../../features/contacts/contacts_page.dart';
 import '../../features/campaigns/campaigns_page.dart';
 import '../../features/more/more_page.dart';
+import '../../features/notifications/notification_page.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   ref.watch(sessionEpochProvider);
@@ -40,6 +41,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
+      GoRoute(path: '/notifications', builder: (_, __) => const NotificationsPage()),
       // Keep the legacy dashboard URL working without a fifth tab.
       GoRoute(path: '/dashboard', redirect: (_, __) => '/more/dashboard'),
       StatefulShellRoute.indexedStack(

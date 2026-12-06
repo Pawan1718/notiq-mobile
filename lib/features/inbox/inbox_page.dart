@@ -11,6 +11,7 @@ import 'inbox_models.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 import 'conversation_page.dart';
 import 'new_chat_page.dart';
+import '../notifications/notification_page.dart';
 
 export 'conversation_page.dart';
 
@@ -392,6 +393,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       appBar: AppBar(
         title: const Text('Notiq'),
         actions: [
+          const NotificationBell(),
           IconButton(
             tooltip: searchOpen ? 'Close search' : 'Search conversations',
             icon: Icon(searchOpen ? Icons.close_rounded : Icons.search_rounded),
