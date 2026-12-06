@@ -17,7 +17,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.onDispose(notifier.dispose);
 
   final router = GoRouter(
-    initialLocation: '/dashboard',
+    initialLocation: '/inbox',
     refreshListenable: notifier,
     redirect: (context, state) {
       final auth = ref.read(authProvider);
@@ -28,7 +28,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
       if (!loggedIn && !atLogin) return '/login';
       if (loggedIn && (atLogin || state.matchedLocation == '/loading')) {
-        return '/dashboard';
+        return '/inbox';
       }
       return null;
     },
