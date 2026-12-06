@@ -12,7 +12,7 @@ const websitePath = '/api/communication/website-chat/conversations';
 const instagramPath = '/api/integrations/instagram/dm/conversations';
 const messengerPath = '/api/integrations/facebook/messenger/conversations';
 
-typedef InboxFilter = ({int page, String search, int? status, int? mode, int? channel, bool unreadOnly, int? tagId});
+typedef InboxFilter = ({int page, String search, int? status, int? mode, int? channel, bool unreadOnly, int? tagId, String view});
 
 String inboxActionPath(int channel) => switch (channel) {
   InboxChannel.whatsapp => inboxBasePath,
@@ -30,10 +30,13 @@ class InboxRepository {
   const InboxRepository(this._api);
   final ApiClient _api;
 
-  Future<InboxPageResult> conversations({int page = 1, String search = '', int? status, int? mode, int? channel, bool unreadOnly = false, int? tagId}) async {
+  Future<InboxPageResult> conversations({int page = 1, String search = '', int? status, int? mode, int? channel, bool unreadOnly = false, int? tagId, String view = 'all'}) async {
+    if (!const ['all', 'mine', 'unassigned'].contains(view)) {
+      throw ArgumentError.value(view, 'view');
+    }
     final response = await _api.get<InboxPageResult>(
       '$unifiedInboxPath?${Uri(queryParameters: {
-        'pageNumber': '$page', 'pageSize': '20', 'view': 'all', 'sortBy': 'newest',
+        'pageNumber': '$page', 'pageSize': '20', 'view': view, 'sortBy': 'newest',
         'unreadOnly': '$unreadOnly',
         if (channel != null) 'channel': '$channel',
         if (tagId != null) 'tagId': '$tagId',
@@ -217,7 +220,7 @@ final inboxFilteredProvider = FutureProvider.autoDispose.family<InboxPageResult,
   (ref, filter) => ref.watch(inboxRepositoryProvider).conversations(
     page: filter.page, search: filter.search,
     status: filter.status, mode: filter.mode, channel: filter.channel,
-    unreadOnly: filter.unreadOnly, tagId: filter.tagId),
+    unreadOnly: filter.unreadOnly, tagId: filter.tagId, view: filter.view),
 );
 
 final inboxUnreadCountsProvider = FutureProvider.autoDispose<Map<int, int>>(

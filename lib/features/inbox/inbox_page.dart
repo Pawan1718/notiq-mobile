@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'inbox_sync_state.dart';
+import 'inbox_channel_availability.dart';
+import 'widgets/inbox_filter_bar.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/notiq_theme.dart';
 import '../../core/widgets/notiq_page_state.dart';
@@ -28,6 +30,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   bool moreFailed = false;
   int listGeneration = 0;
   Timer? _refreshTimer;
+  Timer? _searchTimer;
+  String view = 'all';
   String? paginationError;
   bool unreadOnly = false;
   String search = '';
@@ -36,7 +40,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   int? statusFilter;
   int? modeFilter;
   int? channelFilter;
-  InboxFilter get activeFilter => (page: 1, search: search, status: statusFilter, mode: modeFilter, channel: channelFilter, unreadOnly: unreadOnly, tagId: selectedTagId);
+  InboxFilter get activeFilter => (page: 1, search: search, status: statusFilter, mode: modeFilter, channel: channelFilter, unreadOnly: unreadOnly, tagId: selectedTagId, view: view);
   final searchController = TextEditingController();
   late final ProviderSubscription<AsyncValue<InboxRealtimeEvent>> realtimeSubscription;
 
@@ -67,6 +71,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _searchTimer?.cancel();
     realtimeSubscription.close();
     searchController.dispose();
     scrollController.dispose();
@@ -98,7 +103,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       final next = await ref.read(inboxRepositoryProvider).conversations(
         page: nextPage, search: expectedSearch,
         status: expectedStatus, mode: expectedMode, channel: filter.channel,
-        unreadOnly: filter.unreadOnly, tagId: filter.tagId,
+        unreadOnly: filter.unreadOnly, tagId: filter.tagId, view: filter.view,
       );
       if (!mounted || generation != listGeneration || search != expectedSearch ||
           statusFilter != expectedStatus || modeFilter != expectedMode) {
@@ -133,6 +138,52 @@ class _InboxPageState extends ConsumerState<InboxPage> {
         setState(() => loadingMore = false);
       }
     }
+  }
+
+  void _applySearch(String value) {
+    _searchTimer?.cancel();
+    if (!mounted || search == value.trim()) return;
+    setState(() {
+      search = value.trim();
+      resetInbox();
+    });
+  }
+
+  void _scheduleSearch(String value) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 350), () => _applySearch(value));
+  }
+
+  void _closeSearch() {
+    _searchTimer?.cancel();
+    setState(() {
+      searchOpen = false;
+      searchController.clear();
+      if (search.isNotEmpty) {
+        search = '';
+        resetInbox();
+      }
+    });
+  }
+
+  InboxConversationFilter get conversationFilter {
+    if (statusFilter == 2) return InboxConversationFilter.resolved;
+    if (view == 'mine') return InboxConversationFilter.mine;
+    if (unreadOnly) return InboxConversationFilter.unread;
+    return InboxConversationFilter.all;
+  }
+
+  void _selectConversationFilter(InboxConversationFilter value) {
+    setState(() {
+      unreadOnly = value == InboxConversationFilter.unread;
+      view = value == InboxConversationFilter.mine ? 'mine' : 'all';
+      statusFilter = value == InboxConversationFilter.resolved ? 2 : null;
+      if (value == InboxConversationFilter.all) {
+        modeFilter = null;
+        selectedTagId = null;
+      }
+      resetInbox();
+    });
   }
 
   Future<void> _showAdvancedFilters() async {
@@ -189,6 +240,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       setState(() {
         statusFilter = result.status;
         modeFilter = result.mode;
+        if (statusFilter == 2) { view = 'all'; unreadOnly = false; }
         resetInbox();
       });
     }
@@ -196,6 +248,15 @@ class _InboxPageState extends ConsumerState<InboxPage> {
 
   @override
   Widget build(BuildContext context) {
+    final availability = ref.watch(inboxChannelAvailabilityProvider);
+    final channels = availability.valueOrNull?.channels ?? const <int>[];
+    ref.listen(inboxChannelAvailabilityProvider, (_, next) {
+      final confirmed = next.asData?.value;
+      if (confirmed == null || channelFilter == null) return;
+      if (confirmed.channels.length <= 1 || !confirmed.channels.contains(channelFilter)) {
+        setState(() { channelFilter = null; resetInbox(); });
+      }
+    });
     final filter = activeFilter;
     final result = ref.watch(inboxFilteredProvider(filter));
     final cache = ref.watch(inboxSessionCacheProvider);
@@ -213,6 +274,11 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       appBar: AppBar(
         title: const Text('Notiq'),
         actions: [
+          IconButton(
+            tooltip: searchOpen ? 'Close search' : 'Search conversations',
+            icon: Icon(searchOpen ? Icons.close_rounded : Icons.search_rounded),
+            onPressed: searchOpen ? _closeSearch : () => setState(() => searchOpen = true),
+          ),
           PopupMenuButton<String>(
             tooltip: 'Inbox actions',
             icon: const Icon(Icons.more_vert_rounded),
@@ -221,6 +287,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                 setState(resetInbox);
                 ref.invalidate(inboxFilteredProvider(filter));
                 ref.invalidate(inboxUnreadCountsProvider);
+                ref.invalidate(inboxChannelAvailabilityProvider);
               } else if (value == 'filters') {
                 _showAdvancedFilters();
               }
@@ -228,21 +295,10 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'filters', child: Text('Status & mode filters')),
               PopupMenuItem(value: 'refresh', child: Text('Refresh')),
-              PopupMenuDivider(),
-              PopupMenuItem(enabled: false, child: Text('Create group · Not available')),
-              PopupMenuItem(enabled: false, child: Text('Add label · Not available')),
-              PopupMenuItem(enabled: false, child: Text('Handoff · Open a chat')),
             ],
           ),
         ],
       ),
-      floatingActionButton: searchOpen
-          ? null
-          : FloatingActionButton(
-              tooltip: 'Search conversations',
-              onPressed: () => setState(() => searchOpen = true),
-              child: const Icon(Icons.search_rounded),
-            ),
       body: SafeArea(
         top: false,
         child: Column(
@@ -251,109 +307,79 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             const InboxConnectionNotice(),
             if (result.hasError && visible != null)
               InboxStaleNotice(onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Row(children: [for (final channel in <int?>[null, ...InboxChannel.supported]) Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text('${InboxChannel.label(channel)}${counts == null ? '' : ' (${channel == null ? counts.values.fold<int>(0, (a,b) => a+b) : counts[channel] ?? 0})'}'),
-                  selected: channelFilter == channel,
-                  onSelected: (_) => setState(() { channelFilter = channel; resetInbox(); }),
-                ),
-              )]),
-            ),
             if (searchOpen)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
                 child: TextField(
                   controller: searchController,
                   autofocus: true,
                   textInputAction: TextInputAction.search,
-                  onSubmitted: (value) => setState(() {
-                    search = value.trim();
-                    resetInbox();
-                  }),
+                  onChanged: _scheduleSearch,
+                  onSubmitted: _applySearch,
                   decoration: InputDecoration(
-                    hintText: 'Search inbox',
+                    hintText: 'Search conversations',
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: IconButton(
-                      tooltip: 'Close search',
+                      tooltip: 'Clear search',
                       icon: const Icon(Icons.close_rounded),
-                      onPressed: () => setState(() {
-                        searchOpen = false;
-                        search = '';
-                        resetInbox();
+                      onPressed: () {
                         searchController.clear();
-                      }),
+                        _applySearch('');
+                      },
                     ),
                     isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-              child: Row(children: [
-                FilterChip(
-                  label: const Text('All'),
-                  selected: !unreadOnly && selectedTagId == null,
-                  onSelected: (_) => setState(() {
-                    unreadOnly = false;
-                    selectedTagId = null;
-                    resetInbox();
-                  }),
+            InboxChannelFilterBar(
+              channels: channels,
+              counts: counts,
+              selected: channelFilter,
+              onSelected: (value) {
+                if (value != channelFilter) {
+                  setState(() { channelFilter = value; resetInbox(); });
+                }
+              },
+            ),
+            if (availability.hasError || availability.valueOrNull?.incomplete == true)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: TextButton(
+                  onPressed: () => ref.invalidate(inboxChannelAvailabilityProvider),
+                  child: const Text('Some channel connections could not be verified · Retry'),
                 ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: const Text('Unread'),
-                  selected: unreadOnly,
-                  onSelected: (value) => setState(() { unreadOnly = value; resetInbox(); }),
-                ),
-                const SizedBox(width: 8),
-                const Tooltip(
-                  message: 'Group filtering is not supported by the current inbox API',
-                  child: ActionChip(label: Text('Groups'), onPressed: null),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Consumer(builder: (context, ref, _) {
-                    final tags = ref.watch(inboxTagsProvider);
-                    return tags.when(
-                      loading: () => const Text('Labels…'),
-                      error: (_, __) => TextButton(
-                        onPressed: () => ref.invalidate(inboxTagsProvider),
-                        child: const Text('Retry labels'),
-                      ),
-                      data: (items) => PopupMenuButton<int?>(
-                        tooltip: 'Filter labels',
-                        enabled: items.isNotEmpty,
-                        onSelected: (id) => setState(() { selectedTagId = id; resetInbox(); }),
-                        itemBuilder: (_) => [
-                          const PopupMenuItem<int?>(value: null, child: Text('All labels')),
-                          ...items.map((tag) => PopupMenuItem<int?>(
-                            value: tag.id,
-                            child: Text(tag.name, overflow: TextOverflow.ellipsis),
-                          )),
-                        ],
-                        child: Chip(label: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(child: Text(
-                              selectedTagId == null
-                                  ? 'Labels'
-                                  : items.where((tag) => tag.id == selectedTagId)
-                                      .map((tag) => tag.name).firstOrNull ?? 'Labels',
-                              overflow: TextOverflow.ellipsis,
-                            )),
-                            const SizedBox(width: 4),
-                            const Icon(Icons.expand_more, size: 16),
-                          ],
-                        )),
-                      ),
-                    );
-                  }),
-                ),
-              ]),
+              ),
+            InboxConversationFilterBar(
+              selected: conversationFilter,
+              onSelected: _selectConversationFilter,
+              extra: Consumer(builder: (context, ref, _) {
+                final tags = ref.watch(inboxTagsProvider);
+                return tags.when(
+                  loading: () => const SizedBox.shrink(),
+                  error: (_, __) => TextButton(
+                    onPressed: () => ref.invalidate(inboxTagsProvider),
+                    child: const Text('Retry tags'),
+                  ),
+                  data: (items) => items.isEmpty ? const SizedBox.shrink() : PopupMenuButton<int>(
+                    tooltip: 'Filter tags',
+                    onSelected: (id) => setState(() {
+                      selectedTagId = id == -1 ? null : id;
+                      resetInbox();
+                    }),
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: -1, child: Text('All tags')),
+                      ...items.map((tag) => PopupMenuItem(
+                        value: tag.id, child: Text(tag.name),
+                      )),
+                    ],
+                    child: Chip(label: Text(selectedTagId == null
+                        ? 'Tags'
+                        : items.where((tag) => tag.id == selectedTagId)
+                            .map((tag) => tag.name).firstOrNull ?? 'Tags')),
+                  ),
+                );
+              }),
             ),
             const Divider(height: 1),
             Expanded(
@@ -368,6 +394,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                   ];
                   final matches = combined.where((item) {
                     if (unreadOnly && item.unreadCount == 0) return false;
+                    if (channelFilter != null && item.channel != channelFilter) return false;
+                    if (statusFilter != null && item.status != statusFilter) return false;
                     if (selectedTagId != null && !item.tags.any((tag) => tag.id == selectedTagId)) return false;
                     return true;
                   }).toList();
