@@ -73,6 +73,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   String? _lastReadAttempt;
   String? _retriedReadKey;
   Timer? _readRetryTimer;
+  Timer? _replyWindowTimer;
+  DateTime? _scheduledReplyExpiry;
   bool _historyRefreshing = false, _historyRefreshAgain = false, _snapshotRequested = false;
   bool _remoteTyping = false, _botTyping = false;
   Timer? _remoteTypingTimer, _botTypingTimer, _typingIdle;
@@ -254,6 +256,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     controller.removeListener(_saveDraft);
     _historyRefreshTimer?.cancel();
     _readRetryTimer?.cancel();
+    _replyWindowTimer?.cancel();
     dictationGeneration++;
     recognizer.cancel();
     realtimeSubscription.close();
@@ -671,19 +674,36 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         (item.contactId ?? 0) > 0 && (item.providerSettingId ?? 0) > 0;
   }
 
-  bool get _windowKnownOpen {
-    if (channel != InboxChannel.whatsapp) return true;
-    final state = ref.read(inboxHistoryProvider(widget.conversationId));
-    if (state.asData == null || state.isLoading || state.hasError) return false;
+  DateTime? _replyWindowExpiry(InboxHistoryPage? history, DateTime now) {
+    if (channel != InboxChannel.whatsapp || history == null) return null;
     DateTime? lastInbound;
-    for (final message in state.asData!.value.items.reversed.followedBy(olderMessages.reversed)) {
+    for (final message in history.items.followedBy(olderMessages)) {
       if (!const ['1', 'inbound'].contains(message.direction.toString().toLowerCase())) continue;
       final time = message.createdAt;
       if (time != null && (lastInbound == null || time.isAfter(lastInbound))) lastInbound = time;
     }
+    return lastInbound == null || lastInbound.isAfter(now)
+        ? null : lastInbound.add(const Duration(hours: 24));
+  }
+
+  bool get _windowKnownOpen {
+    if (channel != InboxChannel.whatsapp) return true;
+    final state = ref.read(inboxHistoryProvider(widget.conversationId));
+    if (state.isLoading || state.hasError) return false;
     final now = DateTime.now();
-    return lastInbound != null && !lastInbound.isAfter(now) &&
-        now.difference(lastInbound) < const Duration(hours: 24);
+    return _replyWindowExpiry(state.asData?.value, now)?.isAfter(now) == true;
+  }
+
+  void _scheduleReplyWindowExpiry(DateTime? expiry, DateTime now) {
+    final upcoming = expiry != null && expiry.isAfter(now) ? expiry : null;
+    if (upcoming == _scheduledReplyExpiry) return;
+    _replyWindowTimer?.cancel();
+    _scheduledReplyExpiry = upcoming;
+    if (upcoming == null) return;
+    _replyWindowTimer = Timer(upcoming.difference(now), () {
+      _scheduledReplyExpiry = null;
+      if (mounted) setState(() {});
+    });
   }
 
   Future<void> openApprovedTemplate() async {
@@ -810,7 +830,15 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         : livePaused ? 'Live updates paused' : null;
     final theme = NotiqTheme.conversation(Theme.of(context));
     final colors = theme.colorScheme;
-    final replyWindowOpen = _windowKnownOpen;
+    final now = DateTime.now();
+    final replyExpiry = _replyWindowExpiry(visible, now);
+    _scheduleReplyWindowExpiry(replyExpiry, now);
+    final windowClosed = replyExpiry != null && !replyExpiry.isAfter(now);
+    final replyWindowOpen = channel != InboxChannel.whatsapp ||
+        (!messages.isLoading && !messages.hasError && replyExpiry?.isAfter(now) == true);
+    final replyWindowNotice = windowClosed ? 'WhatsApp reply window closed'
+        : messages.isLoading ? 'Checking WhatsApp reply window…'
+        : 'WhatsApp reply window unavailable';
     final page = Scaffold(
       appBar: AppBar(
         toolbarHeight: (56 + (MediaQuery.textScalerOf(context).scale(14) / 14 - 1).clamp(0.0, 1.0) * 24).toDouble(),
@@ -1014,6 +1042,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
             _ReplyNotice(
               mint: true,
               message: 'Mint is handling this chat',
+              detail: windowClosed ? replyWindowNotice : null,
               action: !_assignedElsewhere && InboxChannel.supported.contains(channel)
                   ? TextButton(
                       style: TextButton.styleFrom(foregroundColor: colors.onPrimaryContainer),
@@ -1024,12 +1053,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                     )
                   : null,
             )
-          else if (_canReplyAsCurrentUser && !replyWindowOpen)
-            _ReplyNotice(
-              message: messages.isLoading
-                  ? 'Checking WhatsApp reply window…'
-                  : 'WhatsApp reply window unavailable',
-            )
+          else if (windowClosed || (_canReplyAsCurrentUser && !replyWindowOpen))
+            _ReplyNotice(message: replyWindowNotice)
           else
             MessageComposer(
               focusNode: _composerFocus,
@@ -1057,10 +1082,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
 }
 
 class _ReplyNotice extends StatelessWidget {
-  const _ReplyNotice({required this.message, this.mint = false, this.action});
+  const _ReplyNotice({required this.message, this.mint = false, this.detail, this.action});
 
   final String message;
   final bool mint;
+  final String? detail;
   final Widget? action;
 
   @override
@@ -1084,8 +1110,15 @@ class _ReplyNotice extends StatelessWidget {
             if (mint) MintMark(size: 18, color: foreground)
             else Icon(Icons.schedule_outlined, size: 18, color: foreground),
             const SizedBox(width: 8),
-            Flexible(child: Text(message,
-              style: theme.textTheme.bodySmall?.copyWith(color: foreground))),
+            Flexible(child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(message, style: theme.textTheme.bodySmall?.copyWith(color: foreground)),
+                if (detail != null)
+                  Text(detail!, style: theme.textTheme.labelSmall?.copyWith(color: foreground)),
+              ],
+            )),
           ]),
           if (action != null) action!,
         ],
