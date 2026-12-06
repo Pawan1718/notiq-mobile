@@ -810,8 +810,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         : livePaused ? 'Live updates paused' : null;
     final theme = NotiqTheme.conversation(Theme.of(context));
     final colors = theme.colorScheme;
-    final darkTheme = theme.brightness == Brightness.dark;
-    final mintNoticeForeground = darkTheme ? const Color(0xFFE8D6B7) : const Color(0xFF5D4930);
+    final replyWindowOpen = _windowKnownOpen;
     final page = Scaffold(
       appBar: AppBar(
         toolbarHeight: (56 + (MediaQuery.textScalerOf(context).scale(14) / 14 - 1).clamp(0.0, 1.0) * 24).toDouble(),
@@ -1012,48 +1011,37 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                 child: Text(_botTyping ? 'Mint is typing…' : 'Agent is typing…',
                   style: theme.textTheme.labelSmall))),
           if (currentConversation?.mode == 1)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: darkTheme ? const Color(0xFF302820) : const Color(0xFFFFF4DC),
-                border: Border(top: BorderSide(color: colors.outlineVariant)),
-              ),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                children: [
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    MintMark(size: 18, color: mintNoticeForeground),
-                    const SizedBox(width: 8),
-                    Flexible(child: Text('Mint is handling this chat',
-                      style: theme.textTheme.bodySmall?.copyWith(color: mintNoticeForeground))),
-                  ]),
-                  if (!_assignedElsewhere && InboxChannel.supported.contains(channel))
-                    TextButton(
+            _ReplyNotice(
+              mint: true,
+              message: 'Mint is handling this chat',
+              action: !_assignedElsewhere && InboxChannel.supported.contains(channel)
+                  ? TextButton(
                       style: TextButton.styleFrom(foregroundColor: colors.onPrimaryContainer),
                       onPressed: sending || uploading || updatingConversation ||
                           dictating || startingDictation
                           ? null : () => openDetails(InboxDetailsSection.mode),
                       child: const Text('Reply yourself'),
-                    ),
-                ],
-              ),
+                    )
+                  : null,
+            )
+          else if (_canReplyAsCurrentUser && !replyWindowOpen)
+            _ReplyNotice(
+              message: messages.isLoading
+                  ? 'Checking WhatsApp reply window…'
+                  : 'WhatsApp reply window unavailable',
             )
           else
             MessageComposer(
               focusNode: _composerFocus,
               controller: controller,
-              enabled: _canReplyAsCurrentUser && _windowKnownOpen,
+              enabled: _canReplyAsCurrentUser && replyWindowOpen,
               busy: sending || uploading || updatingConversation,
               sending: sending,
               blocked: _replyUnconfirmed,
               dictating: dictating,
               startingDictation: startingDictation,
               hint: _assignedElsewhere ? 'Assigned to another agent' :
-                  !_canReplyAsCurrentUser ? 'Replies unavailable' :
-                  !_windowKnownOpen ? 'WhatsApp reply window unavailable' : 'Message',
+                  !_canReplyAsCurrentUser ? 'Replies unavailable' : 'Message',
               attachment: attachment,
               onRemoveAttachment: () => setState(() => attachment = null),
               onSend: sendReply,
@@ -1065,5 +1053,43 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       ),
     );
     return Theme(data: theme, child: page);
+  }
+}
+
+class _ReplyNotice extends StatelessWidget {
+  const _ReplyNotice({required this.message, this.mint = false, this.action});
+
+  final String message;
+  final bool mint;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final foreground = dark ? const Color(0xFFE8D6B7) : const Color(0xFF5D4930);
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(horizontal: 12, vertical: action == null ? 12 : 4),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF302820) : const Color(0xFFFFF4DC),
+        border: Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            if (mint) MintMark(size: 18, color: foreground)
+            else Icon(Icons.schedule_outlined, size: 18, color: foreground),
+            const SizedBox(width: 8),
+            Flexible(child: Text(message,
+              style: theme.textTheme.bodySmall?.copyWith(color: foreground))),
+          ]),
+          if (action != null) action!,
+        ],
+      ),
+    );
   }
 }
