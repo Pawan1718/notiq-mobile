@@ -16,6 +16,7 @@ class DashboardPage extends ConsumerWidget {
     final metrics = ref.watch(dashboardMetricsProvider);
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(tooltip: 'Back to inbox', icon: const Icon(Icons.arrow_back), onPressed: () => context.go('/inbox')),
         title: const Text('Home'),
         actions: [
           IconButton(

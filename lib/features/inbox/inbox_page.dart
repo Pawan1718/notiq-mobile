@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import '../../core/theme/notiq_theme.dart';
 import '../../core/widgets/notiq_page_state.dart';
 import 'package:file_picker/file_picker.dart';
@@ -198,13 +199,15 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     final colors = theme.colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Inbox'),
+        title: const Text('Notiq'),
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Inbox actions',
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (value) {
-              if (value == 'refresh') {
+              if (value == 'dashboard' || value == 'campaigns' || value == 'contacts' || value == 'more') {
+                context.go('/$value');
+              } else if (value == 'refresh') {
                 setState(resetInbox);
                 ref.invalidate(inboxFilteredProvider(filter));
                 ref.invalidate(inboxUnreadCountsProvider);
@@ -213,6 +216,11 @@ class _InboxPageState extends ConsumerState<InboxPage> {
               }
             },
             itemBuilder: (_) => const [
+              PopupMenuItem(value: 'dashboard', child: Text('Dashboard')),
+              PopupMenuItem(value: 'campaigns', child: Text('Campaigns')),
+              PopupMenuItem(value: 'contacts', child: Text('Contacts')),
+              PopupMenuItem(value: 'more', child: Text('More & settings')),
+              PopupMenuDivider(),
               PopupMenuItem(value: 'filters', child: Text('Status & mode filters')),
               PopupMenuItem(value: 'refresh', child: Text('Refresh')),
               PopupMenuDivider(),

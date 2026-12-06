@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import '../../core/widgets/notiq_page_state.dart';
 import '../../core/widgets/notiq_status_chip.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -53,6 +54,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(tooltip: 'Back to inbox', icon: const Icon(Icons.arrow_back), onPressed: () => context.go('/inbox')),
         title: const Text('Campaigns'),
         actions: [
           PopupMenuButton<String>(

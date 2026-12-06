@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_controller.dart';
 import 'readonly_catalog_pages.dart';
@@ -16,7 +17,14 @@ class MorePage extends ConsumerWidget {
     final colors = theme.colorScheme;
     final profile = ref.watch(accountProfileProvider).valueOrNull;
     return Scaffold(
-      appBar: AppBar(title: const Text('More')),
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back to inbox',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => context.go('/inbox'),
+        ),
+        title: const Text('More'),
+      ),
       body: SafeArea(
         top: false,
         child: ListView(
