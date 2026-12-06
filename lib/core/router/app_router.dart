@@ -40,13 +40,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
+      // Keep the legacy dashboard URL working without a fifth tab.
+      GoRoute(path: '/dashboard', redirect: (_, __) => '/more/dashboard'),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
             NotiqAppShell(navigationShell: navigationShell),
         branches: [
-          StatefulShellBranch(routes: [
-            GoRoute(path: '/dashboard', builder: (_, __) => const DashboardPage()),
-          ]),
           StatefulShellBranch(routes: [
             GoRoute(path: '/inbox', builder: (_, __) => const InboxPage()),
           ]),
@@ -57,7 +56,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             GoRoute(path: '/contacts', builder: (_, __) => const ContactsPage()),
           ]),
           StatefulShellBranch(routes: [
-            GoRoute(path: '/more', builder: (_, __) => const MorePage()),
+            GoRoute(
+              path: '/more',
+              builder: (_, __) => const MorePage(),
+              routes: [
+                GoRoute(path: 'dashboard', builder: (_, __) => const DashboardPage()),
+              ],
+            ),
           ]),
         ],
       ),

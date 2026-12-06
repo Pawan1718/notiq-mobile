@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../realtime/inbox_realtime_service.dart';
 import '../../features/inbox/inbox_repository.dart';
 
-/// Keeps tenant branches mounted without a persistent bottom navigation bar.
+import 'notiq_bottom_navigation.dart';
+
+/// Keeps tenant branches mounted while switching communication tabs.
 class NotiqAppShell extends ConsumerStatefulWidget {
   const NotiqAppShell({super.key, required this.navigationShell});
 
@@ -56,7 +58,7 @@ class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindi
       final total = counts.values.fold<int>(0, (sum, count) => sum + count);
       final previous = lastUnread;
       lastUnread = total;
-      if (previous == null || total <= previous || navigationShell.currentIndex == 1 ||
+      if (previous == null || total <= previous || navigationShell.currentIndex == 0 ||
           WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
         return;
       }
@@ -64,13 +66,23 @@ class _NotiqAppShellState extends ConsumerState<NotiqAppShell> with WidgetsBindi
       messenger?.hideCurrentSnackBar();
       messenger?.showSnackBar(SnackBar(
         content: const Text('New unread conversations'),
-        action: SnackBarAction(label: 'Inbox', onPressed: () {
-          if (mounted) widget.navigationShell.goBranch(1);
+        action: SnackBarAction(label: 'Chats', onPressed: () {
+          if (mounted) widget.navigationShell.goBranch(0);
         }),
       ));
     });
     // Keep unread counts subscribed for foreground alerts on every branch.
-    ref.watch(inboxUnreadCountsProvider);
-    return navigationShell;
+    final counts = ref.watch(inboxUnreadCountsProvider).valueOrNull;
+    final unreadCount = counts?.values.fold<int>(0, (sum, count) => sum + count);
+    return Scaffold(
+      body: navigationShell,
+      bottomNavigationBar: NotiqBottomNavigation(
+        selectedIndex: navigationShell.currentIndex,
+        unreadCount: unreadCount,
+        onSelected: (index) {
+          if (index != navigationShell.currentIndex) navigationShell.goBranch(index);
+        },
+      ),
+    );
   }
 }

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import '../../core/widgets/notiq_page_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'contact_models.dart';
@@ -133,12 +132,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     final colors = theme.colorScheme;
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back to inbox',
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.go('/inbox'),
-        ),
-        title: const Text('Contacts'),
+        automaticallyImplyLeading: false,
+        title: const Text('Audience'),
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Contact actions',
@@ -164,7 +159,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'create', child: Text('Add contact')),
               PopupMenuItem(value: 'groups', child: Text('Create / manage groups')),
-              PopupMenuItem(value: 'tags', child: Text('Create / manage labels')),
+              PopupMenuItem(value: 'tags', child: Text('Create / manage tags')),
               PopupMenuItem(value: 'import', child: Text('Import contacts')),
               PopupMenuItem(value: 'consent', child: Text('Consent management')),
               PopupMenuDivider(),

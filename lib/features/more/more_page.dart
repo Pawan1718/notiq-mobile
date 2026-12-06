@@ -6,8 +6,9 @@ import 'readonly_catalog_pages.dart';
 import 'workspace_read_pages.dart';
 import 'preferences_help_page.dart';
 import 'profile_page.dart';
+import 'quick_replies_page.dart';
 
-/// Workspace settings directory. Unsupported mobile destinations are disabled.
+/// Business tools directory; only implemented destinations are shown.
 class MorePage extends ConsumerWidget {
   const MorePage({super.key});
 
@@ -18,12 +19,8 @@ class MorePage extends ConsumerWidget {
     final profile = ref.watch(accountProfileProvider).valueOrNull;
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back to inbox',
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.go('/inbox'),
-        ),
-        title: const Text('More'),
+        automaticallyImplyLeading: false,
+        title: const Text('Tools'),
       ),
       body: SafeArea(
         top: false,
@@ -55,24 +52,34 @@ class MorePage extends ConsumerWidget {
             ),
             const SizedBox(height: 24),
             _MenuSection(
-              title: 'Communication',
-              items: [
-                _MenuItem('Providers', Icons.settings_input_component_outlined,
-                  'WhatsApp, SMS & Email', page: ProviderCatalogPage()),
+              title: 'Messaging tools',
+              items: const [
                 _MenuItem('Templates', Icons.article_outlined,
                   'Message templates', page: TemplateCatalogPage()),
-                _MenuItem('AI & automation', Icons.auto_awesome_outlined,
-                  'Bot and routing settings'),
-                _MenuItem('Webhooks', Icons.webhook_outlined,
-                  'Events and integrations'),
+                _MenuItem('Quick Replies', Icons.flash_on_outlined,
+                  'Saved replies', page: QuickRepliesPage()),
               ],
             ),
             const SizedBox(height: 22),
             _MenuSection(
-              title: 'Workspace',
+              title: 'Business management',
               items: [
+                _MenuItem('Dashboard', Icons.dashboard_outlined,
+                  'Workspace overview', route: '/more/dashboard'),
                 _MenuItem('Team members', Icons.group_outlined,
                   'Workspace access', page: TeamReadPage()),
+                _MenuItem('Connected Channels', Icons.settings_input_component_outlined,
+                  'Provider status · manage on web', page: ProviderCatalogPage()),
+                _MenuItem('My profile', Icons.person_outline_rounded,
+                  'Personal information', page: const ProfilePage()),
+                _MenuItem('Settings', Icons.tune_rounded,
+                  'App appearance', page: PreferencesPage()),
+              ],
+            ),
+            const SizedBox(height: 22),
+            _MenuSection(
+              title: 'Workspace information',
+              items: [
                 _MenuItem('Roles & permissions', Icons.admin_panel_settings_outlined,
                   'Access control', page: RolesReadPage()),
                 _MenuItem('Plan & billing', Icons.credit_card_outlined,
@@ -83,12 +90,8 @@ class MorePage extends ConsumerWidget {
             ),
             const SizedBox(height: 22),
             _MenuSection(
-              title: 'Account',
+              title: 'Support',
               items: [
-                _MenuItem('My profile', Icons.person_outline_rounded,
-                  'Personal information', page: const ProfilePage()),
-                _MenuItem('Preferences', Icons.tune_rounded,
-                  'App preferences', page: PreferencesPage()),
                 _MenuItem('Help & support', Icons.help_outline_rounded,
                   'Support resources', page: HelpSupportPage()),
               ],
@@ -107,11 +110,13 @@ class MorePage extends ConsumerWidget {
 }
 
 class _MenuItem {
-  const _MenuItem(this.title, this.icon, this.subtitle, {this.page});
+  const _MenuItem(this.title, this.icon, this.subtitle, {this.page, this.route})
+      : assert((page == null) != (route == null));
   final String title;
   final IconData icon;
   final String subtitle;
   final Widget? page;
+  final String? route;
 }
 
 class _MenuSection extends StatelessWidget {
@@ -151,14 +156,17 @@ class _MenuSection extends StatelessWidget {
                   )),
                 subtitle: Text(items[index].subtitle,
                   style: theme.textTheme.bodySmall),
-                trailing: items[index].page == null
-                    ? Text('Soon', style: theme.textTheme.labelSmall?.copyWith(
-                        color: colors.onSurfaceVariant))
-                    : const Icon(Icons.chevron_right_rounded),
-                onTap: items[index].page == null ? null : () => Navigator.push<void>(
-                  context,
-                  MaterialPageRoute(builder: (_) => items[index].page!),
-                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () {
+                  final item = items[index];
+                  if (item.route != null) {
+                    context.go(item.route!);
+                  } else {
+                    Navigator.of(context, rootNavigator: true).push<void>(
+                      MaterialPageRoute(builder: (_) => item.page!),
+                    );
+                  }
+                },
               ),
             ],
           ]),
