@@ -5,10 +5,9 @@ import 'inbox_models.dart';
 import 'inbox_repository.dart';
 
 class InboxChannelAvailability {
-  const InboxChannelAvailability(this.channels, {this.incomplete = false, this.canStartWhatsAppChat = false});
+  const InboxChannelAvailability(this.channels, {this.incomplete = false});
   final List<int> channels;
   final bool incomplete;
-  final bool canStartWhatsAppChat;
 }
 
 bool isInboxOwner(Object? role) =>
@@ -43,7 +42,6 @@ final inboxChannelAvailabilityProvider =
   return InboxChannelAvailability(
     InboxChannel.supported.where(channels.contains).toList(),
     incomplete: incomplete,
-    canStartWhatsAppChat: discovered.channels.contains(InboxChannel.whatsapp),
   );
 });
 

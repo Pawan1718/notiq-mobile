@@ -80,47 +80,23 @@ class InboxSessionCache {
   }
 }
 
-class InboxConnectionNotice extends ConsumerWidget {
-  const InboxConnectionNotice({super.key});
+final inboxLiveUpdatesPausedProvider = Provider<bool>((ref) {
+  return ref.watch(inboxRealtimeProvider.select((event) =>
+      event.valueOrNull?.state == InboxConnectionState.disconnected));
+});
+
+class InboxActionsIcon extends StatelessWidget {
+  const InboxActionsIcon({super.key, required this.hasSyncStatus});
+  final bool hasSyncStatus;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(inboxRealtimeProvider.select((event) =>
-      event.valueOrNull?.state ?? InboxConnectionState.connecting));
-    if (state == InboxConnectionState.connected) return const SizedBox.shrink();
-    final label = switch (state) {
-      InboxConnectionState.connecting => 'Connecting live updates…',
-      InboxConnectionState.reconnecting => 'Reconnecting live updates…',
-      InboxConnectionState.disconnected => 'Live updates unavailable',
-      InboxConnectionState.connected => '',
-    };
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Row(children: [
-          const Icon(Icons.sync_problem, size: 16),
-          const SizedBox(width: 8),
-          Expanded(child: Text(label, style: Theme.of(context).textTheme.bodySmall)),
-          TextButton(onPressed: () => ref.read(inboxRealtimeServiceProvider).resume(),
-            child: const Text('Sync')),
-        ]),
-      ),
+  Widget build(BuildContext context) {
+    const icon = Icon(Icons.more_vert_rounded);
+    if (!hasSyncStatus) return icon;
+    return Badge(
+      smallSize: 6,
+      backgroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+      child: icon,
     );
   }
-}
-
-class InboxStaleNotice extends StatelessWidget {
-  const InboxStaleNotice({super.key, required this.onRetry});
-  final VoidCallback onRetry;
-  @override
-  Widget build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.surfaceContainerHighest,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(children: [
-        const Expanded(child: Text('Showing previously loaded data')),
-        TextButton(onPressed: onRetry, child: const Text('Retry')),
-      ]),
-    ),
-  );
 }

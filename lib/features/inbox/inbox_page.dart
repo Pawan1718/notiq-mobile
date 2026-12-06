@@ -12,7 +12,6 @@ import 'inbox_repository.dart';
 import 'inbox_models.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 import 'conversation_page.dart';
-import 'new_chat_page.dart';
 import '../notifications/notification_page.dart';
 
 export 'conversation_page.dart';
@@ -160,6 +159,16 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     }
   }
 
+  void _refreshInbox() {
+    if (refreshingList) return;
+    if (ref.read(inboxLiveUpdatesPausedProvider)) {
+      ref.read(inboxRealtimeServiceProvider).resume();
+    }
+    ref.invalidate(inboxUnreadCountsProvider);
+    ref.invalidate(inboxChannelAvailabilityProvider);
+    unawaited(_refreshVisible());
+  }
+
   Future<void> _refreshVisible() async {
     if (!mounted) return;
     if (refreshingList) { refreshAgain = true; return; }
@@ -272,16 +281,6 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     if (mounted && action != null) await _rowAction(item, action);
   }
 
-  Future<void> _newChat() async {
-    final queued = await Navigator.of(context, rootNavigator: true).push<bool>(
-      MaterialPageRoute(builder: (_) => const NewChatPage()),
-    );
-    if (mounted && queued == true) {
-      ref.invalidate(inboxUnreadCountsProvider);
-      await _refreshVisible();
-    }
-  }
-
   void _applySearch(String value) {
     _searchTimer?.cancel();
     if (!mounted || search == value.trim()) return;
@@ -381,6 +380,10 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     final cached = cache.cachedList(filter);
     final visible = result.valueOrNull ?? cached;
     final counts = ref.watch(inboxUnreadCountsProvider).valueOrNull;
+    final livePaused = ref.watch(inboxLiveUpdatesPausedProvider);
+    final syncStatus = visible == null ? null
+        : refreshError != null || result.hasError ? 'Showing last synced chats'
+        : livePaused ? 'Live updates paused' : null;
     final knownChannels = {
       ...?availability.valueOrNull?.channels,
       for (final item in visible?.items ?? const <InboxConversation>[]) item.channel,
@@ -402,200 +405,210 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             onPressed: searchOpen ? _closeSearch : () => setState(() => searchOpen = true),
           ),
           PopupMenuButton<String>(
-            tooltip: 'Inbox actions',
+            tooltip: syncStatus ?? 'Inbox actions',
             offset: const Offset(0, 8),
-            icon: const Icon(Icons.more_vert_rounded),
+            icon: InboxActionsIcon(hasSyncStatus: syncStatus != null),
             onSelected: (value) {
               if (value == 'refresh') {
-                setState(resetInbox);
-                ref.invalidate(inboxFilteredProvider(filter));
-                ref.invalidate(inboxUnreadCountsProvider);
-                ref.invalidate(inboxChannelAvailabilityProvider);
+                _refreshInbox();
               } else if (value == 'filters') {
                 _showAdvancedFilters();
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'filters', child: Text('Status & mode filters')),
-              PopupMenuItem(value: 'refresh', child: Text('Refresh')),
+            itemBuilder: (_) => [
+              if (syncStatus != null)
+                PopupMenuItem<String>(enabled: false, child: Text(syncStatus)),
+              const PopupMenuItem(value: 'filters', child: Text('Status & mode filters')),
+              PopupMenuItem(value: 'refresh', enabled: !refreshingList, child: const Text('Refresh')),
             ],
           ),
         ],
       ),
-      floatingActionButton: !searchOpen && availability.valueOrNull?.canStartWhatsAppChat == true
-          ? FloatingActionButton.small(
-              tooltip: 'New WhatsApp chat',
-              onPressed: _newChat,
-              child: const Icon(Icons.add_comment_outlined),
-            ) : null,
-      body: SafeArea(
-        top: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const InboxConnectionNotice(),
-            if (refreshError != null)
-              InboxStaleNotice(onRetry: _refreshVisible),
-            if (result.hasError && visible != null)
-              InboxStaleNotice(onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
-            if (searchOpen)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-                child: TextField(
-                  controller: searchController,
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  onChanged: _scheduleSearch,
-                  onSubmitted: _applySearch,
-                  decoration: InputDecoration(
-                    hintText: 'Search conversations',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: IconButton(
-                      tooltip: 'Clear search',
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () {
-                        searchController.clear();
-                        _applySearch('');
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          SafeArea(
+              top: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (searchOpen)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                      child: TextField(
+                        controller: searchController,
+                        autofocus: true,
+                        textInputAction: TextInputAction.search,
+                        onChanged: _scheduleSearch,
+                        onSubmitted: _applySearch,
+                        decoration: InputDecoration(
+                          hintText: 'Search conversations',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: IconButton(
+                            tooltip: 'Clear search',
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () {
+                              searchController.clear();
+                              _applySearch('');
+                            },
+                          ),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        ),
+                      ),
+                    ),
+                  if (availability.isLoading && channels.isEmpty)
+                    const InboxChannelFilterSkeleton()
+                  else InboxChannelFilterBar(
+                    channels: channels,
+                    counts: counts,
+                    selected: channelFilter,
+                    onSelected: (value) {
+                      if (value != channelFilter) {
+                        setState(() { channelFilter = value; resetInbox(); });
+                      }
+                    },
+                  ),
+                  if (!availability.isLoading && (availability.hasError || availability.valueOrNull?.incomplete == true))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: TextButton(
+                        onPressed: () => ref.invalidate(inboxChannelAvailabilityProvider),
+                        child: const Text('Some channel connections could not be verified · Retry'),
+                      ),
+                    ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: (visible == null ? result : AsyncData(visible)).when(
+                      loading: () => const InboxListSkeleton(),
+                      error: (_, __) => NotiqPageState.error(title: 'Inbox could not be loaded', onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
+                      data: (data) {
+                        if (!identical(_sortedSource, data) || _sortedFilter != filter || _sortedRevision != _rowsRevision) {
+                          final refreshedIds = data.items.map((item) => item.id).toSet();
+                        final combined = [
+                          ...data.items,
+                          ...extraConversations.where((item) => !refreshedIds.contains(item.id)),
+                        ];
+                        _sortedRows = combined.where((item) {
+                          if (channelFilter != null && item.channel != channelFilter) return false;
+                          if (statusFilter != null && item.status != statusFilter) return false;
+                          return true;
+                        }).toList()..sort(compareInboxConversations);
+                          _sortedSource = data; _sortedFilter = filter; _sortedRevision = _rowsRevision;
+                          _sortedIndexes = {for (var i = 0; i < _sortedRows.length; i++) _sortedRows[i].id: i};
+                        }
+                        final matches = _sortedRows;
+                        return RefreshIndicator(
+                          onRefresh: () async {
+                            ref.invalidate(inboxUnreadCountsProvider);
+                            ref.invalidate(inboxChannelAvailabilityProvider);
+                            await _refreshVisible();
+                          },
+                          child: ListView.builder(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            controller: scrollController,
+                            itemCount: matches.isEmpty && page >= data.totalPages ? 1 : matches.length + (page < data.totalPages ? 1 : 0),
+                            findChildIndexCallback: (key) {
+                              if (key is! ValueKey<int>) return null;
+                              return _sortedIndexes[key.value];
+                            },
+                            itemBuilder: (context, index) {
+                              if (matches.isEmpty && page >= data.totalPages) {
+                                return Padding(
+                                  padding: const EdgeInsets.all(36),
+                                  child: Column(
+                                    children: [
+                                      Icon(Icons.mark_chat_read_outlined, size: 40,
+                                          color: colors.onSurfaceVariant),
+                                      const SizedBox(height: 12),
+                                      const Text('No matching conversations'),
+                                      const SizedBox(height: 4),
+                                      Text('Try changing your inbox filters.',
+                                          textAlign: TextAlign.center,
+                                          style: theme.textTheme.bodySmall),
+                                    ],
+                                  ),
+                                );
+                              }
+                              if (index == matches.length) {
+                                return Center(child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: moreFailed ? TextButton(
+                                    onPressed: () { setState(() => moreFailed = false); _loadMore(); },
+                                    child: Text(paginationError ?? 'Retry loading conversations'),
+                                  ) : loadingMore || refreshingList
+                                    ? Semantics(label: 'Loading more conversations', child: const InboxRowSkeleton())
+                                    : TextButton(
+                                        onPressed: _loadMore,
+                                        child: const Text('Load more conversations'),
+                                      ),
+                                ));
+                              }
+                              final item = matches[index];
+                              final busy = pendingRowActions.contains(item.id);
+                              final canRead = item.unreadCount > 0 && InboxChannel.supported.contains(item.channel);
+                              final swipeAction = canRead ? 'read' : item.canPin ? 'pin' : null;
+                              final tile = ConversationTile(
+                                item: item,
+                                busy: busy,
+                                unreadBadge: item.unreadCount > 0 ? InboxUnreadBadge(count: item.unreadCount) : null,
+                                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                                  MaterialPageRoute<void>(builder: (_) => ConversationPage(
+                                    conversationId: item.id, title: conversationDisplayName(item),
+                                    initialConversation: item)),
+                                ),
+                                onLongPress: () => _showRowActions(item),
+                              );
+                              return Dismissible(
+                                key: ValueKey<int>(item.id),
+                                direction: busy || swipeAction == null ? DismissDirection.none : DismissDirection.endToStart,
+                                background: ColoredBox(
+                                  color: colors.primaryContainer,
+                                  child: Align(alignment: Alignment.centerRight,
+                                    child: Padding(padding: const EdgeInsets.only(right: 20),
+                                      child: Icon(canRead ? Icons.mark_chat_read_outlined : Icons.push_pin_outlined,
+                                        color: colors.onPrimaryContainer))),
+                                ),
+                                confirmDismiss: (_) async {
+                                  if (swipeAction != null) {
+                                    // Action only; never remove a row as a side effect of swiping.
+                                    unawaited(_rowAction(item, swipeAction));
+                                  }
+                                  return false;
+                                },
+                                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                  tile,
+                                  const Divider(height: 1, indent: 72),
+                                ]),
+                              );
+                            },
+                          ),
+                        );
                       },
                     ),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  ),
+                ],
+              ),
+          ),
+          if (syncStatus != null && !searchOpen)
+            SafeArea(
+              top: false,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: FloatingActionButton.small(
+                    heroTag: 'inbox-sync-refresh',
+                    tooltip: 'Refresh chats',
+                    backgroundColor: colors.secondaryContainer,
+                    foregroundColor: colors.onSecondaryContainer,
+                    onPressed: refreshingList ? null : _refreshInbox,
+                    child: const Icon(Icons.sync_rounded),
                   ),
                 ),
               ),
-            if (availability.isLoading && channels.isEmpty)
-              const InboxChannelFilterSkeleton()
-            else InboxChannelFilterBar(
-              channels: channels,
-              counts: counts,
-              selected: channelFilter,
-              onSelected: (value) {
-                if (value != channelFilter) {
-                  setState(() { channelFilter = value; resetInbox(); });
-                }
-              },
             ),
-            if (!availability.isLoading && (availability.hasError || availability.valueOrNull?.incomplete == true))
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: TextButton(
-                  onPressed: () => ref.invalidate(inboxChannelAvailabilityProvider),
-                  child: const Text('Some channel connections could not be verified · Retry'),
-                ),
-              ),
-            const Divider(height: 1),
-            Expanded(
-              child: (visible == null ? result : AsyncData(visible)).when(
-                loading: () => const InboxListSkeleton(),
-                error: (_, __) => NotiqPageState.error(title: 'Inbox could not be loaded', onRetry: () => ref.invalidate(inboxFilteredProvider(filter))),
-                data: (data) {
-                  if (!identical(_sortedSource, data) || _sortedFilter != filter || _sortedRevision != _rowsRevision) {
-                    final refreshedIds = data.items.map((item) => item.id).toSet();
-                  final combined = [
-                    ...data.items,
-                    ...extraConversations.where((item) => !refreshedIds.contains(item.id)),
-                  ];
-                  _sortedRows = combined.where((item) {
-                    if (channelFilter != null && item.channel != channelFilter) return false;
-                    if (statusFilter != null && item.status != statusFilter) return false;
-                    return true;
-                  }).toList()..sort(compareInboxConversations);
-                    _sortedSource = data; _sortedFilter = filter; _sortedRevision = _rowsRevision;
-                    _sortedIndexes = {for (var i = 0; i < _sortedRows.length; i++) _sortedRows[i].id: i};
-                  }
-                  final matches = _sortedRows;
-                  return RefreshIndicator(
-                    onRefresh: () async {
-                      ref.invalidate(inboxUnreadCountsProvider);
-                      ref.invalidate(inboxChannelAvailabilityProvider);
-                      await _refreshVisible();
-                    },
-                    child: ListView.builder(
-                      padding: EdgeInsets.only(bottom: !searchOpen && channels.contains(InboxChannel.whatsapp) ? 64 : 0),
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      controller: scrollController,
-                      itemCount: matches.isEmpty && page >= data.totalPages ? 1 : matches.length + (page < data.totalPages ? 1 : 0),
-                      findChildIndexCallback: (key) {
-                        if (key is! ValueKey<int>) return null;
-                        return _sortedIndexes[key.value];
-                      },
-                      itemBuilder: (context, index) {
-                        if (matches.isEmpty && page >= data.totalPages) {
-                          return Padding(
-                            padding: const EdgeInsets.all(36),
-                            child: Column(
-                              children: [
-                                Icon(Icons.mark_chat_read_outlined, size: 40,
-                                    color: colors.onSurfaceVariant),
-                                const SizedBox(height: 12),
-                                const Text('No matching conversations'),
-                                const SizedBox(height: 4),
-                                Text('Try changing your inbox filters.',
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodySmall),
-                              ],
-                            ),
-                          );
-                        }
-                        if (index == matches.length) {
-                          return Center(child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: moreFailed ? TextButton(
-                              onPressed: () { setState(() => moreFailed = false); _loadMore(); },
-                              child: Text(paginationError ?? 'Retry loading conversations'),
-                            ) : loadingMore || refreshingList
-                              ? Semantics(label: 'Loading more conversations', child: const InboxRowSkeleton())
-                              : TextButton(
-                                  onPressed: _loadMore,
-                                  child: const Text('Load more conversations'),
-                                ),
-                          ));
-                        }
-                        final item = matches[index];
-                        final busy = pendingRowActions.contains(item.id);
-                        final canRead = item.unreadCount > 0 && InboxChannel.supported.contains(item.channel);
-                        final swipeAction = canRead ? 'read' : item.canPin ? 'pin' : null;
-                        final tile = ConversationTile(
-                          item: item,
-                          busy: busy,
-                          unreadBadge: item.unreadCount > 0 ? InboxUnreadBadge(count: item.unreadCount) : null,
-                          onTap: () => Navigator.of(context, rootNavigator: true).push(
-                            MaterialPageRoute<void>(builder: (_) => ConversationPage(
-                              conversationId: item.id, title: conversationDisplayName(item),
-                              initialConversation: item)),
-                          ),
-                          onLongPress: () => _showRowActions(item),
-                        );
-                        return Dismissible(
-                          key: ValueKey<int>(item.id),
-                          direction: busy || swipeAction == null ? DismissDirection.none : DismissDirection.endToStart,
-                          background: ColoredBox(
-                            color: colors.primaryContainer,
-                            child: Align(alignment: Alignment.centerRight,
-                              child: Padding(padding: const EdgeInsets.only(right: 20),
-                                child: Icon(canRead ? Icons.mark_chat_read_outlined : Icons.push_pin_outlined,
-                                  color: colors.onPrimaryContainer))),
-                          ),
-                          confirmDismiss: (_) async {
-                            if (swipeAction != null) {
-                              // Action only; never remove a row as a side effect of swiping.
-                              unawaited(_rowAction(item, swipeAction));
-                            }
-                            return false;
-                          },
-                          child: Column(mainAxisSize: MainAxisSize.min, children: [
-                            tile,
-                            const Divider(height: 1, indent: 72),
-                          ]),
-                        );
-                      },
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

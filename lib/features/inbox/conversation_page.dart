@@ -783,6 +783,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     }
     final cached = _sessionCache.cachedHistory(widget.conversationId);
     final visible = messages.valueOrNull ?? cached;
+    final livePaused = ref.watch(inboxLiveUpdatesPausedProvider);
+    final syncStatus = visible == null ? null
+        : messages.hasError ? 'Showing last synced messages'
+        : livePaused ? 'Live updates paused' : null;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
@@ -799,7 +803,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         ),
         actions: [
           PopupMenuButton<String>(
-            tooltip: 'Conversation actions',
+            tooltip: syncStatus ?? 'Conversation actions',
+            icon: InboxActionsIcon(hasSyncStatus: syncStatus != null),
             offset: const Offset(0, 8),
             onSelected: (action) {
               switch (action) {
@@ -816,10 +821,15 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                 case 'read': markRead(); break;
                 case 'pin':
                 case 'status': updateConversationAction(action); break;
-                case 'refresh': ref.invalidate(inboxHistoryProvider(widget.conversationId)); break;
+                case 'refresh':
+                  if (livePaused) _realtime.resume();
+                  ref.invalidate(inboxHistoryProvider(widget.conversationId));
+                  break;
               }
             },
             itemBuilder: (_) => [
+              if (syncStatus != null)
+                PopupMenuItem<String>(enabled: false, child: Text(syncStatus)),
               if (currentConversation != null)
                 const PopupMenuItem(value: 'customer', child: Text('Customer details')),
               const PopupMenuItem(value: 'search', child: Text('Search conversation')),
@@ -853,7 +863,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       ),
       body: SafeArea(
         child: Column(children: [
-          const InboxConnectionNotice(),
           if (updatingConversation) const LinearProgressIndicator(),
           if (messageSearchOpen) Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
@@ -868,8 +877,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               ),
             ),
           ),
-          if (messages.hasError && visible != null)
-            InboxStaleNotice(onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
           if (_replyUnconfirmed) MaterialBanner(
             content: const Text('Previous reply unconfirmed. Refresh and check for duplicates before resending.'),
             actions: [TextButton(onPressed: _checkingReply ? null : () async {
