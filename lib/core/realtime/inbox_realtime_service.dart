@@ -11,12 +11,22 @@ enum InboxConnectionState { connecting, connected, reconnecting, disconnected }
 
 /// Tenant-scoped notifications; content is never logged.
 class InboxRealtimeEvent {
-  const InboxRealtimeEvent(this.conversationId, {this.state = InboxConnectionState.connected, this.requiresSync = true, this.updatedConversation, this.messageId, this.messageStatus});
+  const InboxRealtimeEvent(this.conversationId, {
+    InboxConnectionState? state = InboxConnectionState.connected,
+    bool? requiresSync = true,
+    this.updatedConversation,
+    this.messageId,
+    this.messageStatus,
+  }) : _eventState = state, _requiresSync = requiresSync;
 
   /// Null means the connection was restored and all visible data must be synced.
   final int? conversationId;
-  final InboxConnectionState state;
-  final bool requiresSync;
+  // Existing event instances may survive a Flutter hot reload. Newly added
+  // fields can be null until the next hub event or a full restart.
+  final InboxConnectionState? _eventState;
+  final bool? _requiresSync;
+  InboxConnectionState get state => _eventState ?? InboxConnectionState.connecting;
+  bool get requiresSync => _requiresSync ?? true;
   final Map<String, dynamic>? updatedConversation;
   final int? messageId;
   final Object? messageStatus;
@@ -46,7 +56,7 @@ class InboxRealtimeService {
   bool _disposed = false;
   bool _starting = false;
   int _retryCount = 0;
-  InboxConnectionState _state = InboxConnectionState.connecting;
+  InboxConnectionState? _state = InboxConnectionState.connecting;
 
   void resume() {
     if (_disposed) return;
@@ -150,7 +160,7 @@ class InboxRealtimeService {
 
   void _emit(int? id, {Map<String, dynamic>? updatedConversation, int? messageId, Object? messageStatus}) {
     if (!_disposed && !_events.isClosed) {
-      _events.add(InboxRealtimeEvent(id, state: _state,
+      _events.add(InboxRealtimeEvent(id, state: _state ?? InboxConnectionState.connecting,
         updatedConversation: updatedConversation, messageId: messageId, messageStatus: messageStatus));
     }
   }
