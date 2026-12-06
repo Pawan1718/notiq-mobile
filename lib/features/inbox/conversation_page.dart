@@ -13,7 +13,7 @@ import 'inbox_media.dart';
 import 'inbox_media_view.dart';
 import 'widgets/conversation_tile.dart';
 import 'widgets/conversation_header.dart';
-import 'widgets/inbox_message_bubble.dart';
+import 'widgets/conversation_timeline.dart';
 
 class ConversationPage extends ConsumerStatefulWidget {
   const ConversationPage({
@@ -46,6 +46,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   String? historyError;
   final List<InboxMessage> olderMessages = [];
   InboxHistoryPage? olderPage;
+  InboxHistoryPage? _previousLatest;
+  int? _initialUnreadBoundary;
+  bool _initialUnreadKnown = false;
+  bool _initialUnreadIncomplete = false;
+  bool _autoReadAttempted = false;
+  bool _checkingReply = false;
+  bool _historyGap = false;
+  int? _gapCursor;
+  int? _gapTarget;
+  int _jumpToLatest = 0;
   Timer? _historyRefreshTimer;
   String? error;
   InboxConversation? currentConversation;
@@ -60,9 +70,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     controller.text = _sessionCache.drafts[widget.conversationId] ?? '';
     controller.addListener(_saveDraft);
     _replyUnconfirmed = _sessionCache.unconfirmed.contains(widget.conversationId);
-    if ((currentConversation?.unreadCount ?? 0) > 0 && InboxChannel.supported.contains(channel)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) markRead(); });
-    }
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       final event = next.valueOrNull;
       if (event == null || !event.requiresSync || !mounted) return;
@@ -101,7 +108,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 
   Future<void> loadOlder(InboxHistoryPage latest) async {
-    final cursor = (olderPage ?? latest).nextBeforeMessageId;
+    final fetchingGap = _historyGap;
+    final cursor = fetchingGap ? _gapCursor : (olderPage ?? latest).nextBeforeMessageId;
     if (loadingOlder || cursor == null) return;
     setState(() { loadingOlder = true; historyError = null; });
     try {
@@ -113,13 +121,62 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       setState(() {
         final ids = olderMessages.map((message) => message.id).toSet();
         olderMessages.addAll(next.items.where((message) => ids.add(message.id)));
-        olderPage = next;
+        if (fetchingGap) {
+          if (_gapCursor != cursor) return;
+          if (next.items.any((item) => item.id <= (_gapTarget ?? 0)) || !next.hasMore) {
+            _historyGap = false;
+            _gapCursor = null;
+            _gapTarget = null;
+            if (!next.hasMore) olderPage = next;
+          } else {
+            _gapCursor = next.nextBeforeMessageId;
+          }
+        } else {
+          olderPage = next;
+        }
       });
     } catch (_) {
       if (mounted) setState(() => historyError = 'Could not load older messages. Retry.');
     } finally {
       if (mounted) setState(() => loadingOlder = false);
     }
+  }
+
+  void _acceptLatest(InboxHistoryPage data) {
+    final previous = _previousLatest;
+    if (identical(previous, data)) return;
+    if (previous != null) {
+      final latestIds = data.items.map((m) => m.id).toSet();
+      final archived = {for (final m in olderMessages) m.id: m,
+        for (final m in previous.items) if (!latestIds.contains(m.id)) m.id: m};
+      olderMessages..clear()..addAll(archived.values);
+      olderPage ??= previous;
+      if (previous.items.isNotEmpty && data.items.isNotEmpty &&
+          data.items.first.id > previous.items.last.id && data.hasMore) {
+        _historyGap = true;
+        _gapCursor = data.nextBeforeMessageId;
+        _gapTarget = previous.items.last.id;
+      }
+    }
+    _previousLatest = data;
+    if (!_initialUnreadKnown) {
+      final count = widget.initialConversation?.unreadCount ?? 0;
+      final boundary = initialUnreadBoundary(data.items, count);
+      _initialUnreadBoundary = boundary;
+      _initialUnreadIncomplete = count > 0 && boundary == null;
+      _initialUnreadKnown = true;
+    }
+  }
+
+  void _onLatestVisible() {
+    if (!mounted || _autoReadAttempted || messageSearchOpen ||
+        !InboxChannel.supported.contains(channel) ||
+        (currentConversation?.unreadCount ?? 0) <= 0 ||
+        ref.read(inboxHistoryProvider(widget.conversationId)).asData == null ||
+        ref.read(inboxHistoryProvider(widget.conversationId)).isLoading ||
+        ModalRoute.of(context)?.isCurrent != true) return;
+    _autoReadAttempted = true;
+    unawaited(markRead(quiet: true));
   }
 
   Future<void> openDetails([InboxDetailsSection section = InboxDetailsSection.all]) async {
@@ -362,7 +419,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       _sessionCache.saveDraft(widget.conversationId, '');
       if (!mounted) return;
       controller.clear();
-      setState(() => attachment = null);
+      setState(() { attachment = null; _jumpToLatest++; });
       ref.invalidate(inboxHistoryProvider(widget.conversationId));
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
@@ -373,7 +430,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     }
   }
 
-  Future<void> markRead() async {
+  Future<void> markRead({bool quiet = false}) async {
     if (markingRead) return;
     setState(() { markingRead = true; error = null; });
     try {
@@ -382,7 +439,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       setState(() => currentConversation = updated);
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
-      if (mounted) {
+      if (mounted && !quiet) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Marked as read')),
         );
@@ -399,9 +456,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
     ref.listen(inboxHistoryProvider(widget.conversationId), (_, next) {
       final data = next.asData?.value;
-      if (data != null) _sessionCache.saveHistory(widget.conversationId, data);
+      if (data != null) {
+        _sessionCache.saveHistory(widget.conversationId, data);
+        // Keep the previously loaded window when the newest page advances.
+        _acceptLatest(data);
+      }
     });
-    if (messages.asData != null) _sessionCache.saveHistory(widget.conversationId, messages.asData!.value);
+    if (messages.asData != null) {
+      _sessionCache.saveHistory(widget.conversationId, messages.asData!.value);
+      _acceptLatest(messages.asData!.value);
+    }
     final cached = _sessionCache.histories[widget.conversationId];
     final visible = messages.valueOrNull ?? cached;
     final theme = Theme.of(context);
@@ -482,10 +546,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             InboxStaleNotice(onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
           if (_replyUnconfirmed) MaterialBanner(
             content: const Text('Previous reply unconfirmed. Refresh and check for duplicates before resending.'),
-            actions: [TextButton(onPressed: () async {
+            actions: [TextButton(onPressed: _checkingReply ? null : () async {
+              setState(() => _checkingReply = true);
               try {
                 await ref.refresh(inboxHistoryProvider(widget.conversationId).future);
                 if (!mounted) return;
+                setState(() { messageSearchOpen = false; messageSearch = ''; messageSearchController.clear(); _jumpToLatest++; });
                 final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
                   title: const Text('Allow another send?'),
                   content: const Text('Check that your earlier reply was not already sent. Resending can create duplicates.'),
@@ -497,7 +563,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   _replyUnconfirmed = false;
                 });
               } catch (_) { if (mounted) setState(() => error = 'Could not refresh messages. Try again.'); }
-            }, child: const Text('Check & unlock'))],
+              finally { if (mounted) setState(() => _checkingReply = false); }
+            }, child: Text(_checkingReply ? 'Checking…' : 'Check & unlock'))],
           ),
           if (currentConversation != null &&
               (currentConversation!.status != 1 || currentConversation!.assignedUserName?.isNotEmpty == true))
@@ -534,24 +601,21 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   message.content.toLowerCase().contains(messageSearch) ||
                   (message.quotedMessage?.preview.toLowerCase().contains(messageSearch) ?? false))
                   .toList()..sort((a,b) => a.id.compareTo(b.id));
-              final more = (olderPage ?? latest).hasMore;
+              final more = _historyGap || (olderPage ?? latest).hasMore;
               if (items.isEmpty && !more) return NotiqPageState.empty(title: messageSearchOpen ? 'No matching loaded messages' : 'No messages yet', icon: Icons.chat_bubble_outline);
-              return ColoredBox(
-                color: colors.surfaceContainerLow,
-                child: ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
-                    itemCount: items.length + (more ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (more && index == 0) {
-                        return TextButton(
-                          onPressed: loadingOlder ? null : () => loadOlder(latest),
-                          child: Text(loadingOlder ? 'Loading older messages…' : historyError ?? 'Load older messages'),
-                        );
-                      }
-                      final message = items[index - (more ? 1 : 0)];
-                      return InboxMessageBubble(key: ValueKey(message.id), message: message);
-                    },
-                  ),
+              return ConversationTimeline(
+                messages: items,
+                hasMore: more,
+                loadingOlder: loadingOlder,
+                historyError: historyError,
+                searching: messageSearchOpen,
+                unreadBoundaryId: _initialUnreadBoundary,
+                unreadBoundaryIncomplete: _initialUnreadIncomplete,
+                jumpRequest: _jumpToLatest,
+                hasFreshHistory: messages.asData != null && !messages.isLoading,
+                historyGap: _historyGap,
+                onLoadOlder: () => loadOlder(latest),
+                onLatestVisible: _onLatestVisible,
               );
             },
           )),

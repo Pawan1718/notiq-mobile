@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/notiq_theme.dart';
 import '../inbox_models.dart';
@@ -16,6 +17,28 @@ IconData? inboxDeliveryIcon(Object? status) => switch (inboxDeliveryLabel(status
 class InboxMessageBubble extends StatelessWidget {
   const InboxMessageBubble({super.key, required this.message});
   final InboxMessage message;
+  Future<void> _copyMenu(BuildContext context) async {
+    final value = message.content.trim();
+    if (value.isEmpty) return;
+    final copy = await showModalBottomSheet<bool>(
+      context: context, showDragHandle: true,
+      builder: (sheet) => SafeArea(child: ListTile(
+        leading: const Icon(Icons.copy),
+        title: const Text('Copy message'),
+        onTap: () => Navigator.pop(sheet, true),
+      )),
+    );
+    if (copy != true || !context.mounted) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: message.content));
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Message copied')));
+    } catch (_) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not copy message. Try again.')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -31,7 +54,9 @@ class InboxMessageBubble extends StatelessWidget {
       alignment: outbound ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: (width * (width < 360 ? .90 : .82)).clamp(0.0, 560.0).toDouble()),
-        child: Container(
+        child: GestureDetector(
+          onLongPress: message.content.trim().isEmpty ? null : () => _copyMenu(context),
+          child: Container(
           margin: const EdgeInsets.only(bottom: 6),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
@@ -92,6 +117,7 @@ class InboxMessageBubble extends StatelessWidget {
               ]),
             ),
           ]),
+          ),
         ),
       ),
     );
