@@ -42,17 +42,14 @@ class _InboxPageState extends ConsumerState<InboxPage> {
   int _sortedRevision = -1;
   List<InboxConversation> _sortedRows = const [];
   Map<int, int> _sortedIndexes = const {};
-  String view = 'all';
   String? paginationError;
   String? refreshError;
-  bool unreadOnly = false;
   String search = '';
   bool searchOpen = false;
-  int? selectedTagId;
   int? statusFilter;
   int? modeFilter;
   int? channelFilter;
-  InboxFilter get activeFilter => (page: 1, search: search, status: statusFilter, mode: modeFilter, channel: channelFilter, unreadOnly: unreadOnly, tagId: selectedTagId, view: view);
+  InboxFilter get activeFilter => (page: 1, search: search, status: statusFilter, mode: modeFilter, channel: channelFilter, unreadOnly: false, tagId: null, view: 'all');
   final searchController = TextEditingController();
   late final ProviderSubscription<AsyncValue<InboxRealtimeEvent>> realtimeSubscription;
 
@@ -310,26 +307,6 @@ class _InboxPageState extends ConsumerState<InboxPage> {
     });
   }
 
-  InboxConversationFilter get conversationFilter {
-    if (statusFilter == 2) return InboxConversationFilter.resolved;
-    if (view == 'mine') return InboxConversationFilter.mine;
-    if (unreadOnly) return InboxConversationFilter.unread;
-    return InboxConversationFilter.all;
-  }
-
-  void _selectConversationFilter(InboxConversationFilter value) {
-    setState(() {
-      unreadOnly = value == InboxConversationFilter.unread;
-      view = value == InboxConversationFilter.mine ? 'mine' : 'all';
-      statusFilter = value == InboxConversationFilter.resolved ? 2 : null;
-      if (value == InboxConversationFilter.all) {
-        modeFilter = null;
-        selectedTagId = null;
-      }
-      resetInbox();
-    });
-  }
-
   Future<void> _showAdvancedFilters() async {
     int? pendingStatus = statusFilter;
     int? pendingMode = modeFilter;
@@ -384,7 +361,6 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       setState(() {
         statusFilter = result.status;
         modeFilter = result.mode;
-        if (statusFilter == 2) { view = 'all'; unreadOnly = false; }
         resetInbox();
       });
     }
@@ -503,37 +479,6 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                   child: const Text('Some channel connections could not be verified · Retry'),
                 ),
               ),
-            InboxConversationFilterBar(
-              selected: conversationFilter,
-              onSelected: _selectConversationFilter,
-              extra: Consumer(builder: (context, ref, _) {
-                final tags = ref.watch(inboxTagsProvider);
-                return tags.when(
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, __) => TextButton(
-                    onPressed: () => ref.invalidate(inboxTagsProvider),
-                    child: const Text('Retry tags'),
-                  ),
-                  data: (items) => items.isEmpty ? const SizedBox.shrink() : PopupMenuButton<int>(
-                    tooltip: 'Filter tags',
-                    onSelected: (id) => setState(() {
-                      selectedTagId = id == -1 ? null : id;
-                      resetInbox();
-                    }),
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(value: -1, child: Text('All tags')),
-                      ...items.map((tag) => PopupMenuItem(
-                        value: tag.id, child: Text(tag.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      )),
-                    ],
-                    child: Chip(label: Text(selectedTagId == null
-                        ? 'Tags'
-                        : items.where((tag) => tag.id == selectedTagId)
-                            .map((tag) => tag.name).firstOrNull ?? 'Tags')),
-                  ),
-                );
-              }),
-            ),
             const Divider(height: 1),
             Expanded(
               child: (visible == null ? result : AsyncData(visible)).when(
@@ -547,10 +492,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
                     ...extraConversations.where((item) => !refreshedIds.contains(item.id)),
                   ];
                   _sortedRows = combined.where((item) {
-                    if (unreadOnly && item.unreadCount == 0) return false;
                     if (channelFilter != null && item.channel != channelFilter) return false;
                     if (statusFilter != null && item.status != statusFilter) return false;
-                    if (selectedTagId != null && !item.tags.any((tag) => tag.id == selectedTagId)) return false;
                     return true;
                   }).toList()..sort(compareInboxConversations);
                     _sortedSource = data; _sortedFilter = filter; _sortedRevision = _rowsRevision;
