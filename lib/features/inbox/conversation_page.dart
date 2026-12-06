@@ -766,6 +766,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Conversation actions',
+            offset: const Offset(0, 8),
             onSelected: (action) {
               switch (action) {
                 case 'customer': openDetails(InboxDetailsSection.customer); break;

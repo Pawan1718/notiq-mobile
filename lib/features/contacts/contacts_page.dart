@@ -137,6 +137,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Contact actions',
+            offset: const Offset(0, 8),
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (value) async {
               if (value == 'groups' || value == 'tags') {
@@ -375,7 +376,7 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.id == null ? 'Add contact' : 'Edit contact'),
-        actions: [if (widget.id != null && detail?.valueOrNull != null) PopupMenuButton<String>(enabled: !saving, onSelected: (action) async {
+        actions: [if (widget.id != null && detail?.valueOrNull != null) PopupMenuButton<String>(offset: const Offset(0, 8), enabled: !saving, onSelected: (action) async {
           if (saving) return;
           setState(() => saving = true);
           try {

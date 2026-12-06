@@ -403,6 +403,7 @@ class _InboxPageState extends ConsumerState<InboxPage> {
           ),
           PopupMenuButton<String>(
             tooltip: 'Inbox actions',
+            offset: const Offset(0, 8),
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (value) {
               if (value == 'refresh') {

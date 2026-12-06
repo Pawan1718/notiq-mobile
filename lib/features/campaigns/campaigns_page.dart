@@ -58,6 +58,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Campaign actions',
+            offset: const Offset(0, 8),
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (action) {
               if (action == 'refresh') refresh();
