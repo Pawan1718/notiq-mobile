@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'campaign_whatsapp_preview.dart';
 import 'campaign_parameter_values.dart';
+import 'campaign_action_template_editor.dart';
 import '../../core/theme/notiq_theme.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -85,6 +86,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   bool preparingMeta = false;
   Map<String,dynamic>? metaTemplate, metaBridge;
   final parameterBindings = <String, CampaignParameterValue>{};
+  List<Map<String,dynamic>>? actionDraft;
+  Map<String,dynamic>? actionVersion;
+  bool actionSubmitting = false;
   bool get canEditParameters => approvedOnly && (audience == 1 || audience == 4);
   Set<String> get bodyParameters => campaignNamedVariables('${metaBridge?['body'] ?? ''}');
   Set<String> get allowedParameters => {...bodyParameters, ...campaignDynamicUrlBindings(metaTemplate).values};
@@ -101,7 +105,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   final testNumber = TextEditingController();
   bool testSending = false;
   String? testFeedback;
-  bool get composerBusy => saving || uploading || readingCsv || preparingMeta || testSending;
+  bool get composerBusy => saving || uploading || readingCsv || preparingMeta || testSending || actionSubmitting;
   bool get customScheduleOptions => zone.text.trim().isNotEmpty || quietStart.text.trim().isNotEmpty ||
       quietEnd.text.trim().isNotEmpty || lead.text != '5' || !shiftQuiet;
   void resetScheduleOptions() {
@@ -111,6 +115,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     });
   }
   void clearMetaSelection() {
+    actionDraft = null; actionVersion = null;
     parameterBindings.clear();
     metaTemplate = null; metaBridge = null; previewImageBytes = null; template.clear();
     useTemplate = false; uploadedAttachment = null;
@@ -235,6 +240,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   };
 
   Map<String,dynamic> request() {
+    if (actionDraft != null) throw StateError('Submit button changes and wait for approval before sending or saving this campaign.');
     if (initial['whatsAppFlowId'] != null && number(initial['whatsAppFlowId']) > 0) {
       throw StateError('Use Notiq Web to preserve the existing direct Flow configuration.');
     }
@@ -297,6 +303,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
   Future<void> sendTestMessage() async {
     if (composerBusy || !approvedOnly) return;
+    if (actionDraft != null) { _updateComposer(() => testFeedback = 'Button changes require approval before testing.'); return; }
     final senderAtStart = effectiveSenderId;
     final destination = testNumber.text.trim().replaceAll(RegExp(r'[\s().-]'), '');
     if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(destination)) {
@@ -609,6 +616,86 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       if (mounted) _updateComposer(() => error = e is FormatException ? e.message : 'Upload failed. Please retry.');
     } finally {
       if (mounted) _updateComposer(() => uploading = false);
+    }
+  }
+
+  Future<void> _editActionDraft() async {
+    if (composerBusy || !currentMetaSelection || actionVersion != null) return;
+    final sender = effectiveSenderId!;
+    final original = metaTemplate!;
+    try {
+      final source = CampaignActionTemplateSource.fromTemplate(original);
+      final result = await showModalBottomSheet<List<Map<String,dynamic>>>(
+        context: context, useSafeArea: true, isScrollControlled: true, showDragHandle: true,
+        builder: (_) => CampaignActionTemplateEditor(source: source,
+          initialButtons: actionDraft ?? source.buttons,
+          loadFlows: () => ref.read(campaignRepositoryProvider).publishedActionFlows(sender)));
+      if (!mounted || result == null || !currentMetaSelection ||
+          effectiveSenderId != sender || metaTemplate != original) return;
+      _updateComposer(() {
+        actionDraft = jsonEncode(result) == jsonEncode(source.buttons) ? null : result;
+        checked = null; checkedSignature = null; error = null;
+      });
+    } catch (e) {
+      if (mounted) _updateComposer(() => error = '$e');
+    }
+  }
+
+  Future<void> _reviewActionDraft() async {
+    if (composerBusy || actionDraft == null || !currentMetaSelection) return;
+    final sender = effectiveSenderId!;
+    final original = metaTemplate!;
+    final repo = ref.read(campaignRepositoryProvider);
+    try {
+      if (actionVersion == null) {
+        final source = CampaignActionTemplateSource.fromTemplate(original);
+        final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('Submit button changes?'),
+          content: const Text('A new WhatsApp template will be created for Meta approval. Your original template will stay unchanged. This campaign cannot send until approval.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Submit'))]));
+        if (!mounted || accepted != true || composerBusy || effectiveSenderId != sender || metaTemplate != original || actionDraft == null) return;
+        _updateComposer(() { actionSubmitting = true; error = null; });
+        final base = (original['name'] ?? 'campaign').toString().toLowerCase().replaceAll(RegExp('[^a-z0-9_]'), '_');
+        final versionName = (base.length > 80 ? base.substring(0,80) : base) + '_buttons_' + DateTime.now().millisecondsSinceEpoch.toString();
+        final created = await repo.createActionTemplateVersion({
+          'providerSettingId': sender, 'name': versionName,
+          'language': original['language'], 'category': original['category'],
+          'components': source.withButtons(actionDraft!),
+        });
+        if (!mounted || effectiveSenderId != sender || metaTemplate != original) return;
+        if (number(created['id']) <= 0 || number(created['providerSettingId']) != sender) throw StateError('Invalid template creation response. Check templates before retrying.');
+        _updateComposer(() => actionVersion = created);
+      } else {
+        _updateComposer(() { actionSubmitting = true; error = null; });
+        final id = number(actionVersion!['id']);
+        final refreshed = await repo.refreshActionTemplateVersion(id);
+        if (!mounted || effectiveSenderId != sender || metaTemplate != original) return;
+        if (number(refreshed['id']) != id || number(refreshed['providerSettingId']) != sender) throw StateError('Invalid template refresh response.');
+        _updateComposer(() => actionVersion = refreshed);
+      }
+      final version = actionVersion!;
+      if (version['status'].toString().toUpperCase() != 'APPROVED') return;
+      final blocker = metaBlocker(version);
+      if (blocker.isNotEmpty) throw StateError(blocker);
+      final id = number(version['id']);
+      final bridge = await repo.prepareMetaTemplate(id);
+      if (!mounted || effectiveSenderId != sender || metaTemplate != original) return;
+      if (number(bridge['communicationTemplateId']) <= 0 || number(bridge['metaTemplateId']) != id ||
+          bridge['body'] != metaBridge?['body'] ||
+          bridge['headerFormat'] != metaBridge?['headerFormat']) {
+        throw StateError('Approved template differs from the source message. Review in Notiq Web.');
+      }
+      _updateComposer(() {
+        metaTemplate = version; metaBridge = bridge; template.text = bridge['communicationTemplateId'].toString();
+        actionDraft = null; actionVersion = null;
+        parameterBindings.removeWhere((key, _) => !allowedParameters.contains(key));
+        checked = null; checkedSignature = null; useTemplate = true;
+      });
+    } catch (e) {
+      if (mounted) _updateComposer(() => error = '$e');
+    } finally {
+      if (mounted) _updateComposer(() => actionSubmitting = false);
     }
   }
 
@@ -1225,7 +1312,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     final audienceReady = audience == 2 || (audience == 3 && selectedGroup != null) ||
         ((audience == 1 || audience == 4) && imported != null &&
           imported.recipients.isNotEmpty && imported.overflow == 0 && importedConsentConfirmed);
-    final canSend = canChoose && currentMetaSelection && audienceReady &&
+    final canSend = actionDraft == null && canChoose && currentMetaSelection && audienceReady &&
         name.text.trim().isNotEmpty && (!requiresHeaderMedia || uploadedAttachment != null) &&
         scheduleValidation == null && metaBlocker(metaTemplate!).isEmpty;
     final empty = !currentMetaSelection && !senders.isLoading && !senders.hasError &&
@@ -1319,7 +1406,10 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                       checked = null; checkedSignature = null;
                     }) : null,
                     onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
-                    onChooseActionTemplate: canChoose ? (type) async { await _chooseApprovedTemplate(requiredActionType: type); } : null,
+                    actionDraft: actionDraft,
+                    actionApprovalStatus: actionVersion == null ? null : 'Template: '+(actionVersion!['status'] ?? 'PENDING').toString(),
+                    onEditActionTemplate: canChoose && actionVersion == null ? _editActionDraft : null,
+                    onReviewActionTemplate: canChoose ? _reviewActionDraft : null,
                     onChooseMedia: canChoose ? _chooseAttachment : null,
                     onRemoveMedia: canChoose && requiresHeaderMedia ? () => _updateComposer(() {
                       uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
