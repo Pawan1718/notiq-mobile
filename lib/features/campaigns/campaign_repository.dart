@@ -89,6 +89,28 @@ class CampaignRepository {
     return result.data ?? const [];
   }
 
+  Future<String> campaignTimeZone() async {
+    final result = await _api.get<Map<String, dynamic>>('/api/settings/messaging', objectMap);
+    final zone = (result.data?['defaultCampaignTimeZoneId'] ?? '').toString().trim();
+    if (zone.isEmpty) throw const FormatException('Campaign time zone not configured');
+    return zone;
+  }
+
+  Future<Map<String, dynamic>> approvedMetaTemplates(int providerId, {int page = 1, String search = ''}) async {
+    final query = Uri(queryParameters: {
+      'providerSettingId': '$providerId', 'status': 'APPROVED',
+      'pageNumber': '$page', 'pageSize': '30',
+      if (search.trim().isNotEmpty) 'search': search.trim(),
+    }).query;
+    final result = await _api.get<Map<String, dynamic>>(
+      '/api/communication/whatsapp/meta-templates?$query', objectMap);
+    if (result.data == null) throw const FormatException('Approved templates missing');
+    return result.data!;
+  }
+
+  Future<Map<String, dynamic>> prepareMetaTemplate(int id) =>
+      request('/api/communication/whatsapp/meta-templates/$id/prepare-send', {});
+
   Future<CampaignPage> list({int page = 1, String search = '', int? status, int? channel}) async {
     final query = Uri(queryParameters: {
       'pageNumber': '$page',
@@ -160,6 +182,9 @@ class CampaignRepository {
     if (result.data == null) throw const FormatException('Campaign response missing');
     return result.data!;
   }
+  /// Queues one test message, never a bulk campaign or draft.
+  Future<Map<String,dynamic>> queueTestMessage(Map<String,dynamic> payload) =>
+      request('/api/communication/queue', payload);
   Future<Map<String,dynamic>> preflight(Map<String,dynamic> payload) => request('$campaignBase/preflight', payload);
   Future<Map<String,dynamic>> schedulePreview(Map<String,dynamic> payload) => request('$campaignBase/schedule/preview', payload);
   Future<Map<String,dynamic>> launch(Map<String,dynamic> payload) => request(campaignBase, payload);
@@ -228,4 +253,8 @@ final filteredRecipientsProvider = FutureProvider.autoDispose.family<RecipientRe
     ({int id, int page, String search, int? status})>(
   (ref, f) => ref.watch(campaignRepositoryProvider).recipients(f.id, page: f.page,
     search: f.search, status: f.status),
+);
+
+final campaignTimeZoneProvider = FutureProvider.autoDispose<String>(
+  (ref) => ref.watch(campaignRepositoryProvider).campaignTimeZone(),
 );
