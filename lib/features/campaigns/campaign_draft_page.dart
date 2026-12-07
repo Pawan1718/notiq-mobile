@@ -548,10 +548,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> _chooseAttachment() async {
-    if (channel == 3 || composerBusy || (approvedOnly && !requiresHeaderMedia)) return;
+    if (channel == 3 || composerBusy) return;
     final targetChannel = channel;
-    final targetTemplate = optional(template);
-    final extensions = approvedOnly ? switch (headerFormat) { 'IMAGE' => const ['jpg','jpeg','png'], 'VIDEO' => const ['mp4'], 'DOCUMENT' => const ['pdf','docx'], _ => const <String>[] } : targetChannel == 4 ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx'] : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx'];
+    var targetTemplate = optional(template);
+    final targetSender = effectiveSenderId;
+    final extensions = approvedOnly ? const ['jpg','jpeg','png','mp4','pdf','docx'] : targetChannel == 4 ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx'] : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx'];
     if (extensions.isEmpty) return;
     _updateComposer(() { uploading = true; error = null; });
     try {
@@ -583,6 +584,23 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       }
       final bytes = buffer.takeBytes();
       if (!mounted || bytes.isEmpty) return;
+      if (approvedOnly) {
+        final format = ['jpg','jpeg','png'].contains(ext) ? 'IMAGE' : ext == 'mp4' ? 'VIDEO' : 'DOCUMENT';
+        if (effectiveSenderId != targetSender || channel != targetChannel) return;
+        if (!requiresHeaderMedia || headerFormat != format) {
+          _updateComposer(() => uploading = false);
+          final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+            title: const Text('Choose compatible template'),
+            content: Text('The selected file requires an approved ${format.toLowerCase()} header template. Your file will be kept while you choose.'),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Choose template'))]));
+          if (!mounted || accepted != true || composerBusy || effectiveSenderId != targetSender) return;
+          final chosen = await _chooseApprovedTemplate(requiredMediaFormat: format);
+          if (!mounted || !chosen || !requiresHeaderMedia || headerFormat != format || effectiveSenderId != targetSender || channel != targetChannel) return;
+          targetTemplate = optional(template);
+          _updateComposer(() => uploading = true);
+        }
+      }
       final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
         channel: targetChannel, name: file.name, bytes: bytes,
       );
@@ -594,23 +612,41 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     }
   }
 
-  Future<void> _chooseApprovedTemplate() async {
+  String _mediaTemplateBlocker(Map<String,dynamic> item, String? format) {
+    final reason = metaBlocker(item);
+    if (reason.isNotEmpty || format == null) return reason;
+    try {
+      final raw = item['componentsJson'];
+      final components = raw is String ? jsonDecode(raw) : raw;
+      if (components is List && components.whereType<Map>().any((component) =>
+        component['type'].toString().toUpperCase() == 'HEADER' &&
+        component['format'].toString().toUpperCase() == format)) return '';
+    } catch (_) {}
+    return 'Requires a ${format.toLowerCase()} header';
+  }
+
+  Future<bool> _chooseApprovedTemplate({String? requiredMediaFormat}) async {
     final sender = effectiveSenderId;
-    if (sender == null || composerBusy) return;
+    if (sender == null || composerBusy) return false;
     FocusManager.instance.primaryFocus?.unfocus();
     final chosen = await showModalBottomSheet<Map<String,dynamic>>(
       context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true,
-      builder: (_) => _ApprovedTemplatePicker(repository: ref.read(campaignRepositoryProvider), providerId: sender, blocker: metaBlocker),
+      builder: (_) => _ApprovedTemplatePicker(repository: ref.read(campaignRepositoryProvider), providerId: sender,
+        blocker: (item) => _mediaTemplateBlocker(item, requiredMediaFormat)),
     );
-    if (!mounted || chosen == null || effectiveSenderId != sender || composerBusy) return;
-    _updateComposer(() { clearMetaSelection(); preparingMeta = true; error = null; });
+    if (!mounted || chosen == null || effectiveSenderId != sender || composerBusy) return false;
+    _updateComposer(() { preparingMeta = true; error = null; });
     try {
       final bridge = await ref.read(campaignRepositoryProvider).prepareMetaTemplate(number(chosen['id']));
-      if (!mounted || effectiveSenderId != sender) return;
+      if (!mounted || effectiveSenderId != sender) return false;
       if (number(bridge['communicationTemplateId']) <= 0 || number(bridge['metaTemplateId']) != number(chosen['id'])) throw StateError('Template preparation did not return a valid mapping.');
-      _updateComposer(() { metaTemplate = chosen; metaBridge = bridge; template.text = '${bridge['communicationTemplateId']}'; useTemplate = true; });
+      if (requiredMediaFormat != null && (bridge['requiresHeaderMedia'] != true ||
+          bridge['headerFormat'].toString().toUpperCase() != requiredMediaFormat)) throw StateError('The selected template does not support this file.');
+      _updateComposer(() { clearMetaSelection(); metaTemplate = chosen; metaBridge = bridge; template.text = '${bridge['communicationTemplateId']}'; useTemplate = true; });
+      return true;
     } catch (e) {
       if (mounted) _updateComposer(() => error = '$e');
+      return false;
     } finally { if (mounted) _updateComposer(() => preparingMeta = false); }
   }
 
@@ -1260,7 +1296,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                       checked = null; checkedSignature = null;
                     }) : null,
                     onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
-                    onChooseMedia: canChoose && requiresHeaderMedia ? _chooseAttachment : null,
+                    onChooseMedia: canChoose ? _chooseAttachment : null,
                     onRemoveMedia: canChoose && requiresHeaderMedia ? () => _updateComposer(() {
                       uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
                     }) : null,
