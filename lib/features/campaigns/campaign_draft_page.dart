@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'campaign_whatsapp_preview.dart';
 import 'campaign_parameter_values.dart';
+import 'campaign_attachment_rules.dart';
+import '../../core/api/api_config.dart';
 import '../../core/theme/notiq_theme.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -114,6 +116,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     parameterBindings.clear();
     metaTemplate = null; metaBridge = null; previewImageBytes = null; template.clear();
     useTemplate = false; uploadedAttachment = null;
+    _clearAttachmentRetry();
     checked = null; checkedSignature = null;
   }
   // New WhatsApp campaigns use the configured default sender, not a UI choice.
@@ -150,6 +153,13 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     return '';
   }
   bool uploading = false;
+  double? attachmentProgress;
+  String? attachmentError;
+  Uint8List? retryAttachmentBytes;
+  String? retryAttachmentName;
+  int? retryTemplateId, retrySenderId;
+  CampaignAttachmentRules? get mediaRules => requiresHeaderMedia ? CampaignAttachmentRules.forHeader(headerFormat) : null;
+  bool get attachmentReady => !requiresHeaderMedia || uploadedAttachment != null;
   Map<String, dynamic>? uploadedAttachment;
   int channel = 4;
   int audience = 3;
@@ -547,92 +557,116 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     );
   }
 
+  void _clearAttachmentRetry() {
+    retryAttachmentBytes = null; retryAttachmentName = null;
+    retryTemplateId = null; retrySenderId = null;
+    attachmentError = null; attachmentProgress = null;
+  }
+
+  void _removeApprovedAttachment() {
+    _updateComposer(() {
+      uploadedAttachment = null; previewImageBytes = null;
+      _clearAttachmentRetry(); checked = null; checkedSignature = null;
+    });
+  }
+
+  Future<void> _uploadPickedAttachment(String fileName, Uint8List bytes,
+      int targetChannel, int? targetTemplate, int? targetSender) async {
+    final rules = approvedOnly ? mediaRules : null;
+    if (approvedOnly && rules == null) return;
+    rules?.validateFile(fileName, bytes.length);
+    _updateComposer(() {
+      if (approvedOnly) {
+        retryAttachmentName = fileName; retryAttachmentBytes = bytes;
+        retryTemplateId = targetTemplate; retrySenderId = targetSender;
+      }
+      attachmentProgress = 0; attachmentError = null;
+    });
+    final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
+      channel: targetChannel, name: fileName, bytes: bytes,
+      onProgress: (sent, total) {
+        if (mounted && total > 0) _updateComposer(() => attachmentProgress = (sent / total).clamp(0.0, 1.0).toDouble());
+      },
+    );
+    if (!mounted || channel != targetChannel || (approvedOnly &&
+        (optional(template) != targetTemplate || effectiveSenderId != targetSender))) return;
+    rules?.validateUpload(uploaded, fileName, bytes.length, Uri.parse(ApiConfig.baseUrl));
+    _updateComposer(() {
+      uploadedAttachment = uploaded;
+      previewImageBytes = approvedOnly && headerFormat == 'IMAGE' ? bytes : null;
+      _clearAttachmentRetry(); checked = null; checkedSignature = null;
+    });
+  }
+
+  Future<void> _retryAttachment() async {
+    if (composerBusy || retryAttachmentBytes == null || retryAttachmentName == null ||
+        !currentMetaSelection || mediaRules == null ||
+        retryTemplateId != optional(template) || retrySenderId != effectiveSenderId) return;
+    final bytes = retryAttachmentBytes!;
+    final fileName = retryAttachmentName!;
+    _updateComposer(() { uploading = true; attachmentError = null; });
+    try {
+      await _uploadPickedAttachment(fileName, bytes, channel, optional(template), effectiveSenderId);
+    } catch (e) {
+      if (mounted) _updateComposer(() => attachmentError = e is FormatException ? e.message : 'Upload failed: $e');
+    } finally {
+      if (mounted) _updateComposer(() { uploading = false; attachmentProgress = null; });
+    }
+  }
+
   Future<void> _chooseAttachment() async {
-    if (channel == 3 || composerBusy) return;
+    if (channel == 3 || composerBusy || (approvedOnly && (!currentMetaSelection || mediaRules == null))) return;
     final targetChannel = channel;
-    var targetTemplate = optional(template);
+    final targetTemplate = optional(template);
     final targetSender = effectiveSenderId;
-    final extensions = approvedOnly ? const ['jpg','jpeg','png','mp4','pdf','docx'] : targetChannel == 4 ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx'] : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx'];
-    if (extensions.isEmpty) return;
-    _updateComposer(() { uploading = true; error = null; });
+    final rules = approvedOnly ? mediaRules : null;
+    final extensions = rules?.extensions ?? (targetChannel == 4
+        ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx']
+        : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx']);
+    _updateComposer(() { uploading = true; error = null; attachmentError = null; });
     try {
       final picked = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        withData: false, withReadStream: true,
+        type: FileType.custom, withData: false, withReadStream: true,
         allowedExtensions: extensions,
       );
       if (!mounted || picked == null || picked.files.isEmpty) return;
+      _updateComposer(_clearAttachmentRetry);
       final file = picked.files.single;
-      final size = file.size;
-      final ext = file.name.split('.').last.toLowerCase();
-      if (!extensions.contains(ext)) throw const FormatException('File type does not match the template header.');
-      final limit = targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24;
-      if (size == 0 || size > limit * 1024 * 1024) {
-        _updateComposer(() => error = 'File must be between 1 byte and $limit MB.');
-        return;
-      }
-      _updateComposer(() { uploading = true; error = null; });
+      final ext = CampaignAttachmentRules.extension(file.name);
+      if (!extensions.contains(ext)) throw const FormatException('File type does not match the selected template.');
+      final limit = rules?.maxMb ?? (targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24);
+      if (file.size <= 0 || file.size > limit * 1024 * 1024) throw FormatException('File must be between 1 byte and $limit MB.');
       final stream = file.readStream;
       if (stream == null) throw const FormatException('Cannot read selected file.');
       final buffer = BytesBuilder(copy: false);
       await for (final chunk in stream) {
         if (!mounted) return;
-        if (buffer.length + chunk.length > limit * 1024 * 1024) {
-          throw const FormatException('Media exceeds the permitted size.');
-        }
+        if (buffer.length + chunk.length > limit * 1024 * 1024) throw const FormatException('Media exceeds the permitted size.');
         buffer.add(chunk);
       }
       final bytes = buffer.takeBytes();
-      if (!mounted || bytes.isEmpty) return;
-      if (approvedOnly) {
-        final format = ['jpg','jpeg','png'].contains(ext) ? 'IMAGE' : ext == 'mp4' ? 'VIDEO' : 'DOCUMENT';
-        if (effectiveSenderId != targetSender || channel != targetChannel) return;
-        if (!requiresHeaderMedia || headerFormat != format) {
-          _updateComposer(() => uploading = false);
-          final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-            title: const Text('Choose compatible template'),
-            content: Text('The selected file requires an approved ${format.toLowerCase()} header template. Your file will be kept while you choose.'),
-            actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Choose template'))]));
-          if (!mounted || accepted != true || composerBusy || effectiveSenderId != targetSender) return;
-          final chosen = await _chooseApprovedTemplate(requiredMediaFormat: format);
-          if (!mounted || !chosen || !requiresHeaderMedia || headerFormat != format || effectiveSenderId != targetSender || channel != targetChannel) return;
-          targetTemplate = optional(template);
-          _updateComposer(() => uploading = true);
-        }
-      }
-      final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
-        channel: targetChannel, name: file.name, bytes: bytes,
-      );
-      if (mounted && channel == targetChannel && (!approvedOnly || optional(template) == targetTemplate)) _updateComposer(() { uploadedAttachment = uploaded; previewImageBytes = approvedOnly && headerFormat == 'IMAGE' ? bytes : null; checked = null; checkedSignature = null; });
+      if (!mounted || channel != targetChannel || (approvedOnly &&
+          (optional(template) != targetTemplate || effectiveSenderId != targetSender))) return;
+      if (bytes.length != file.size) throw const FormatException('Selected file could not be read completely.');
+      await _uploadPickedAttachment(file.name, bytes, targetChannel, targetTemplate, targetSender);
     } catch (e) {
-      if (mounted) _updateComposer(() => error = e is FormatException ? e.message : 'Upload failed. Please retry.');
+      if (mounted) _updateComposer(() {
+        attachmentError = e is FormatException ? e.message : 'Upload failed: $e';
+        if (!approvedOnly) error = attachmentError;
+      });
     } finally {
-      if (mounted) _updateComposer(() => uploading = false);
+      if (mounted) _updateComposer(() { uploading = false; attachmentProgress = null; });
     }
   }
 
-  String _mediaTemplateBlocker(Map<String,dynamic> item, String? format) {
-    final reason = metaBlocker(item);
-    if (reason.isNotEmpty || format == null) return reason;
-    try {
-      final raw = item['componentsJson'];
-      final components = raw is String ? jsonDecode(raw) : raw;
-      if (components is List && components.whereType<Map>().any((component) =>
-        component['type'].toString().toUpperCase() == 'HEADER' &&
-        component['format'].toString().toUpperCase() == format)) return '';
-    } catch (_) {}
-    return 'Requires a ${format.toLowerCase()} header';
-  }
-
-  Future<bool> _chooseApprovedTemplate({String? requiredMediaFormat}) async {
+  Future<bool> _chooseApprovedTemplate() async {
     final sender = effectiveSenderId;
     if (sender == null || composerBusy) return false;
     FocusManager.instance.primaryFocus?.unfocus();
     final chosen = await showModalBottomSheet<Map<String,dynamic>>(
       context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true,
       builder: (_) => _ApprovedTemplatePicker(repository: ref.read(campaignRepositoryProvider), providerId: sender,
-        blocker: (item) => _mediaTemplateBlocker(item, requiredMediaFormat)),
+        blocker: metaBlocker),
     );
     if (!mounted || chosen == null || effectiveSenderId != sender || composerBusy) return false;
     _updateComposer(() { preparingMeta = true; error = null; });
@@ -640,8 +674,6 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final bridge = await ref.read(campaignRepositoryProvider).prepareMetaTemplate(number(chosen['id']));
       if (!mounted || effectiveSenderId != sender) return false;
       if (number(bridge['communicationTemplateId']) <= 0 || number(bridge['metaTemplateId']) != number(chosen['id'])) throw StateError('Template preparation did not return a valid mapping.');
-      if (requiredMediaFormat != null && (bridge['requiresHeaderMedia'] != true ||
-          bridge['headerFormat'].toString().toUpperCase() != requiredMediaFormat)) throw StateError('The selected template does not support this file.');
       _updateComposer(() { clearMetaSelection(); metaTemplate = chosen; metaBridge = bridge; template.text = '${bridge['communicationTemplateId']}'; useTemplate = true; });
       return true;
     } catch (e) {
@@ -1132,7 +1164,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                       decoration: const InputDecoration(labelText: 'Test WhatsApp number', hintText: '+919876543210')),
                     const SizedBox(height: 8),
                     SizedBox(width: double.infinity, child: OutlinedButton.icon(
-                      onPressed: busy ? null : sendTestMessage,
+                      onPressed: busy || !currentMetaSelection || !attachmentReady ? null : sendTestMessage,
                       icon: testSending ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_outlined, size: 18),
                       label: Text(testSending ? 'Sending test…' : 'Send test'))),
                     if (testFeedback != null) Align(alignment: Alignment.centerLeft,
@@ -1294,10 +1326,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                       checked = null; checkedSignature = null;
                     }) : null,
                     onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
-                    onChooseMedia: canChoose ? _chooseAttachment : null,
-                    onRemoveMedia: canChoose && requiresHeaderMedia ? () => _updateComposer(() {
-                      uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
-                    }) : null,
+                    onChooseMedia: canChoose && mediaRules != null ? _chooseAttachment : null,
+                    onRemoveMedia: canChoose && mediaRules != null ? _removeApprovedAttachment : null,
+                    attachmentUploading: uploading, attachmentProgress: attachmentProgress,
+                    attachmentError: attachmentError,
+                    onRetryMedia: canChoose && retryAttachmentBytes != null && retryTemplateId == optional(template) && retrySenderId == effectiveSenderId ? _retryAttachment : null,
                   ),
                 if (currentPreflight) ...[
                   const SizedBox(height: 12),

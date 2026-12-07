@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'campaign_attachment_rules.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/api/api_client.dart';
@@ -159,11 +160,15 @@ class CampaignRepository {
     required int channel,
     required String name,
     required List<int> bytes,
+    void Function(int, int)? onProgress,
   }) async {
-    final file = MultipartFile.fromBytes(bytes, filename: name);
+    final mime = CampaignAttachmentRules.mimeFor(name);
+    final file = MultipartFile.fromBytes(bytes, filename: name,
+      contentType: mime.isEmpty ? null : DioMediaType.parse(mime));
     final response = await _api.dio.post<Object?>(
       '/api/communication/uploads/attachment',
       data: FormData.fromMap({'channel': channel, 'file': file}),
+      onSendProgress: onProgress,
     );
     if (response.data is! Map<String, dynamic>) {
       throw const ApiFailure('Unexpected upload response');
