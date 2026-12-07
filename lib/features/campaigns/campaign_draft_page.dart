@@ -84,7 +84,18 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   bool get approvedOnly => channel == 4 && widget.id == null;
   String get headerFormat => '${metaBridge?['headerFormat'] ?? ''}'.toUpperCase();
   bool get requiresHeaderMedia => metaBridge?['requiresHeaderMedia'] == true;
-  bool get composerBusy => saving || uploading || readingCsv || preparingMeta;
+  final testNumber = TextEditingController();
+  bool testSending = false;
+  String? testFeedback;
+  bool get composerBusy => saving || uploading || readingCsv || preparingMeta || testSending;
+  bool get customScheduleOptions => zone.text.trim().isNotEmpty || quietStart.text.trim().isNotEmpty ||
+      quietEnd.text.trim().isNotEmpty || lead.text != '5' || !shiftQuiet;
+  void resetScheduleOptions() {
+    setState(() {
+      zone.clear(); quietStart.clear(); quietEnd.clear(); lead.text = '5'; shiftQuiet = true;
+      invalidateSchedule();
+    });
+  }
   void clearMetaSelection() {
     metaTemplate = null; metaBridge = null; previewImageBytes = null; template.clear();
     useTemplate = false; uploadedAttachment = null;
@@ -174,6 +185,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     group.dispose();
     provider.dispose();
     template.dispose(); manual.dispose(); zone.dispose(); quietStart.dispose(); quietEnd.dispose(); lead.dispose();
+    testNumber.dispose();
     super.dispose();
   }
 
@@ -231,6 +243,55 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     if (schedule != null && payload['scheduledAtUtc'] == null) throw StateError('Schedule not confirmed');
     return payload;
   }
+
+  Future<void> sendTestMessage() async {
+    if (composerBusy || !approvedOnly) return;
+    final destination = testNumber.text.trim().replaceAll(RegExp(r'[\s().-]'), '');
+    if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(destination)) {
+      setState(() => testFeedback = 'Enter a valid WhatsApp number with country code.');
+      return;
+    }
+    if (optional(provider) == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any(
+        (entry) => number(entry['id']) == optional(provider) && isCloudSender(entry)) ||
+        metaTemplate == null || metaBridge == null || optional(template) == null ||
+        number(metaTemplate!['providerSettingId']) != optional(provider) || metaBlocker(metaTemplate!).isNotEmpty) {
+      setState(() => testFeedback = 'Choose an approved template and its configured WhatsApp sender.');
+      return;
+    }
+    if (requiresHeaderMedia && uploadedAttachment == null) {
+      setState(() => testFeedback = 'Upload the required header media first.');
+      return;
+    }
+    setState(() { testSending = true; testFeedback = null; });
+    try {
+      final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Send one test message?'),
+        content: Text('Send the selected template to $destination now. This may incur messaging charges. The campaign audience will not receive this test.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Send test')),
+        ],
+      ));
+      if (accepted != true || !mounted) return;
+      final result = await ref.read(campaignRepositoryProvider).queueTestMessage({
+        'channel': 4, 'providerSettingId': optional(provider), 'templateId': optional(template),
+        'recipientName': 'Campaign test', 'recipientAddress': destination,
+        'subject': '', 'body': metaBridge!['body'] ?? '',
+        'hasAttachment': uploadedAttachment != null,
+        for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize'])
+          key: uploadedAttachment?[key] ?? (key == 'attachmentSize' ? null : ''),
+        'entityName': null, 'entityId': null, 'scheduledAtUtc': null,
+        'whatsAppFlowId': null, 'whatsAppFlowCta': 'Open', 'whatsAppFlowAction': 'navigate',
+        'whatsAppFlowScreen': '', 'whatsAppCommerce': null, 'tokens': <String,String>{},
+      });
+      if (mounted) setState(() => testFeedback = 'Test queued for $destination. Log #${result['id'] ?? '—'}. Delivery is not yet confirmed.');
+    } catch (e) {
+      if (mounted) setState(() => testFeedback = 'Test could not be confirmed: $e. Check message logs before retrying.');
+    } finally {
+      if (mounted) setState(() => testSending = false);
+    }
+  }
+
 
   Future<void> previewSchedule() async {
     if (composerBusy || advanced == null) return;
@@ -905,26 +966,76 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                   if (tenantZone.hasError && zone.text.isEmpty) TextButton(
                     onPressed: busy ? null : () => ref.invalidate(campaignTimeZoneProvider),
                     child: const Text('Retry time zone settings')),
-                  TextField(controller: zone, onChanged: (_) => setState(invalidateSchedule),
-                    decoration: const InputDecoration(labelText: 'Time zone override (optional)', hintText: 'Asia/Kolkata')),
                 ],
                 const SizedBox(height: 8),
-                if (!preservedSchedule) ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Advanced scheduling'), children: [
-                  TextField(controller: quietStart, onChanged: (_) => setState(invalidateSchedule),
-                    decoration: const InputDecoration(labelText: 'Quiet hours start (HH:mm)')),
-                  const SizedBox(height: 8),
-                  TextField(controller: quietEnd, onChanged: (_) => setState(invalidateSchedule),
-                    decoration: const InputDecoration(labelText: 'Quiet hours end (HH:mm)')),
-                  SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Shift outside quiet hours'),
-                    value: shiftQuiet, onChanged: busy ? null : (v) => setState(() { shiftQuiet = v; invalidateSchedule(); })),
-                  TextField(controller: lead, onChanged: (_) => setState(invalidateSchedule), keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Minimum lead minutes')),
-                ]),
                 if (!preservedSchedule) OutlinedButton(onPressed: busy ? null : previewSchedule, child: const Text('Check schedule')),
                 if (scheduleResult != null && scheduleSignature == jsonEncode(advanced))
                   Text('Effective schedule: ${scheduleResult!['resolvedLocalAt']} · ${scheduleResult!['timeZoneId']}\nUTC: ${scheduleResult!['resolvedScheduledAtUtc']}${scheduleResult!['adjustedForQuietHours'] == true ? '\nAdjusted for quiet hours' : ''}'),
               ],
             ]),
+            const SizedBox(height: 12),
+            Card(
+              margin: EdgeInsets.zero,
+              child: ExpansionTile(
+                title: const Text('More options'),
+                subtitle: Text(
+                  scheduledAt != null && !preservedSchedule && customScheduleOptions
+                    ? 'Custom scheduling settings'
+                    : approvedOnly ? 'Test message · Advanced scheduling' : 'Advanced scheduling',
+                  style: theme.textTheme.bodySmall),
+                initiallyExpanded: false,
+                childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                children: [
+                  if (approvedOnly) ...[
+                    Align(alignment: Alignment.centerLeft, child: Text('Send test message', style: theme.textTheme.titleSmall)),
+                    const SizedBox(height: 6),
+                    Text('Send only to a number you control or have permission to message.', style: theme.textTheme.bodySmall),
+                    const SizedBox(height: 8),
+                    TextField(controller: testNumber, keyboardType: TextInputType.phone,
+                      enabled: !busy, onChanged: (_) => setState(() => testFeedback = null),
+                      decoration: const InputDecoration(labelText: 'Test WhatsApp number', hintText: '+919876543210')),
+                    const SizedBox(height: 8),
+                    SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                      onPressed: busy ? null : sendTestMessage,
+                      icon: testSending ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_outlined, size: 18),
+                      label: Text(testSending ? 'Sending test…' : 'Send test'))),
+                    if (testFeedback != null) Align(alignment: Alignment.centerLeft,
+                      child: Text(testFeedback!, style: theme.textTheme.bodySmall)),
+                    const Divider(height: 24),
+                  ],
+                  Row(children: [
+                    Expanded(child: Text('Advanced scheduling', style: theme.textTheme.titleSmall)),
+                    if (scheduledAt != null && !preservedSchedule && customScheduleOptions)
+                      TextButton(onPressed: busy ? null : resetScheduleOptions, child: const Text('Reset defaults')),
+                  ]),
+                  if (scheduledAt == null)
+                    Text('Available when Schedule is selected. These settings do not affect Send Now.', style: theme.textTheme.bodySmall)
+                  else if (preservedSchedule)
+                    Text('Existing schedule is preserved. Choose a new date to change scheduling options.', style: theme.textTheme.bodySmall)
+                  else ...[
+                    const SizedBox(height: 8),
+                    TextField(controller: zone, onChanged: (_) => setState(invalidateSchedule),
+                      decoration: const InputDecoration(labelText: 'Time zone override (optional)', hintText: 'Asia/Kolkata')),
+                    const SizedBox(height: 8),
+                    Text('Quiet hours use $effectiveZone. Leave both fields blank to disable quiet hours.', style: theme.textTheme.bodySmall),
+                    const SizedBox(height: 8),
+                    TextField(controller: quietStart, onChanged: (_) => setState(invalidateSchedule),
+                      decoration: const InputDecoration(labelText: 'Quiet hours start (HH:mm)')),
+                    const SizedBox(height: 8),
+                    TextField(controller: quietEnd, onChanged: (_) => setState(invalidateSchedule),
+                      decoration: const InputDecoration(labelText: 'Quiet hours end (HH:mm)')),
+                    SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Shift outside quiet hours'),
+                      value: shiftQuiet, onChanged: busy || quietStart.text.trim().isEmpty || quietEnd.text.trim().isEmpty
+                        ? null : (v) => setState(() { shiftQuiet = v; invalidateSchedule(); })),
+                    TextField(controller: lead, onChanged: (_) => setState(invalidateSchedule),
+                      keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Minimum lead minutes')),
+                    const SizedBox(height: 8),
+                    if (scheduleValidation != null) Text(scheduleValidation!, style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
+                    Text('Use Check schedule above to verify the effective send time.', style: theme.textTheme.bodySmall),
+                  ],
+                ],
+              ),
+            ),
             const SizedBox(height: 12),
             _section('Review', [
               _summaryRow('Audience', audience == 2 ? 'All contacts' : audience == 1 ? 'Pasted numbers' : audience == 4 ? csvName : 'Contact group'),
