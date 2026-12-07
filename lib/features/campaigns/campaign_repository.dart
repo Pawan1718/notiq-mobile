@@ -89,6 +89,13 @@ class CampaignRepository {
     return result.data ?? const [];
   }
 
+  Future<String> campaignTimeZone() async {
+    final result = await _api.get<Map<String, dynamic>>('/api/settings/messaging', objectMap);
+    final zone = (result.data?['defaultCampaignTimeZoneId'] ?? '').toString().trim();
+    if (zone.isEmpty) throw const FormatException('Campaign time zone not configured');
+    return zone;
+  }
+
   Future<Map<String, dynamic>> approvedMetaTemplates(int providerId, {int page = 1, String search = ''}) async {
     final query = Uri(queryParameters: {
       'providerSettingId': '$providerId', 'status': 'APPROVED',
@@ -243,4 +250,8 @@ final filteredRecipientsProvider = FutureProvider.autoDispose.family<RecipientRe
     ({int id, int page, String search, int? status})>(
   (ref, f) => ref.watch(campaignRepositoryProvider).recipients(f.id, page: f.page,
     search: f.search, status: f.status),
+);
+
+final campaignTimeZoneProvider = FutureProvider.autoDispose<String>(
+  (ref) => ref.watch(campaignRepositoryProvider).campaignTimeZone(),
 );
