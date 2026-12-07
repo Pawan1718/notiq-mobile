@@ -599,38 +599,57 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     final text = '${metaBridge?['body'] ?? ''}';
     final variables = RegExp(r'\{\{\s*([^{}]+?)\s*\}\}').allMatches(text).map((m) => m.group(1)!).toSet();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      OutlinedButton.icon(onPressed: composerBusy || effectiveSenderId == null ? null : _chooseApprovedTemplate,
-        icon: const Icon(Icons.article_outlined),
-        label: Text(selected == null ? 'Choose template' : 'Change template')),
+      ListTile(contentPadding: EdgeInsets.zero, dense: true,
+        leading: const Icon(Icons.article_outlined, size: 21),
+        title: const Text('Template'),
+        subtitle: Text(selected == null ? 'Choose template' : '${selected['name']} · ${selected['language']}',
+          maxLines: 2, overflow: TextOverflow.ellipsis),
+        trailing: const Icon(Icons.chevron_right, size: 20),
+        onTap: composerBusy || effectiveSenderId == null ? null : _chooseApprovedTemplate),
       if (effectiveSenderId == null && !ref.watch(campaignProvidersProvider).isLoading)
-        Text('Set an active default WhatsApp sender in Settings.', style: theme.textTheme.bodySmall),
+        Text('Configure a default WhatsApp sender in Settings.', style: theme.textTheme.bodySmall),
       if (metaTemplate != null && !currentMetaSelection)
         Text('Sender changed. Choose a template again.', style: theme.textTheme.bodySmall),
       if (preparingMeta) const LinearProgressIndicator(),
-      if (selected != null) ...[
-        const SizedBox(height: 10),
-        Text('${selected['name']}', style: theme.textTheme.titleSmall),
-        Text('${selected['language']} · ${selected['category']}', style: theme.textTheme.bodySmall),
-        const SizedBox(height: 8),
-        // The separate recipient preview renders the approved template body.
-        if (variables.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text('Personalization', style: theme.textTheme.labelLarge),
-          Wrap(spacing: 6, runSpacing: 4, children: [for (final variable in variables) Chip(label: Text('{{$variable}}'))]),
-          Text('Saved template mappings resolve recipient values on the server. Edit mappings in Notiq Web.', style: theme.textTheme.bodySmall),
-        ],
-        if (requiresHeaderMedia) ...[
-          const SizedBox(height: 10),
-          Text('Required header · $headerFormat', style: theme.textTheme.labelLarge),
-          OutlinedButton.icon(onPressed: composerBusy ? null : _chooseAttachment, icon: const Icon(Icons.attach_file),
-            label: Text(uploadedAttachment == null ? 'Upload header media' : 'Replace header media')),
-          if (uploadedAttachment != null)
-            InputChip(label: Text('${uploadedAttachment!['attachmentName']}', overflow: TextOverflow.ellipsis),
-              onDeleted: composerBusy ? null : () => setState(() { uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null; })),
-          if (uploading) const LinearProgressIndicator(),
-        ],
+      if (selected != null && variables.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(left: 40, bottom: 4),
+          child: Text('${variables.length} personalization variable(s) · Managed by template',
+            style: theme.textTheme.bodySmall)),
+      if (selected != null && requiresHeaderMedia) ...[
+        ListTile(contentPadding: const EdgeInsets.only(left: 40), dense: true,
+          title: Text(uploadedAttachment == null ? 'Add required $headerFormat header' : '${uploadedAttachment!['attachmentName']}',
+            maxLines: 2, overflow: TextOverflow.ellipsis),
+          leading: const Icon(Icons.attach_file, size: 18),
+          onTap: composerBusy ? null : _chooseAttachment,
+          trailing: uploadedAttachment == null ? const Icon(Icons.add, size: 20) :
+            IconButton(tooltip: 'Remove header', onPressed: composerBusy ? null : () => setState(() {
+              uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
+            }), icon: const Icon(Icons.close, size: 18))),
+        if (uploading) const LinearProgressIndicator(),
       ],
     ]);
+  }
+
+  Widget _compactOption({required String title, required String subtitle,
+    required IconData icon, required List<Widget> children}) => Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: 10),
+        shape: const Border(), collapsedShape: const Border(),
+        leading: Icon(icon, size: 21),
+        title: Text(title), subtitle: Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+        initiallyExpanded: false, maintainState: true, children: children,
+      ),
+    );
+
+  String get _compactAudienceLabel {
+    if (audience == 2) return 'All contacts';
+    if (audience == 1 || audience == 4) {
+      final count = importedAudience?.recipients.length ?? 0;
+      return count == 0 ? 'Import audience' : '$count imported contacts';
+    }
+    return _audienceName() == 'Contact group' ? 'Choose audience' : _audienceName();
   }
 
   void _chooseTemplate() {
@@ -996,10 +1015,15 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
           children: [
-            _section(approvedOnly ? 'Campaign name' : 'Campaign details', [
+            if (approvedOnly)
               TextField(controller: name, onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(isDense: true, labelText: approvedOnly ? null : 'Campaign name', hintText: 'Campaign name')),
-              if (!approvedOnly) const SizedBox(height: 8),
+                decoration: const InputDecoration(isDense: true, prefixIcon: Icon(Icons.edit_outlined, size: 18),
+                  hintText: 'Campaign name', border: InputBorder.none, enabledBorder: InputBorder.none,
+                  filled: false, contentPadding: EdgeInsets.symmetric(vertical: 10)))
+            else _section('Campaign details', [
+              TextField(controller: name, onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Campaign name')),
+              const SizedBox(height: 8),
               if (!isNewCampaign) ...[
                 DropdownButtonFormField<int>(
                   initialValue: channel,
@@ -1016,8 +1040,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (!approvedOnly) lookupField(label: 'Provider', controller: provider,
-                source: senders),
+              lookupField(label: 'Provider', controller: provider, source: senders),
             ]),
             if (approvedOnly) ...[
               const SizedBox(height: 8),
@@ -1033,14 +1056,19 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 attachment: currentMetaSelection ? uploadedAttachment : null,
                 imageBytes: currentMetaSelection ? previewImageBytes : null,
                 senderName: '${automaticSender?['senderName'] ?? ''}',
+                onChooseTemplate: busy || effectiveSenderId == null ? null : _chooseApprovedTemplate,
               ),
             ],
-            const Divider(height: 24),
-            _section('Audience', _audienceSection(busy)),
-            const Divider(height: 24),
-            _section(approvedOnly ? 'Template' : 'Message', [_messageSection(theme)]),
-            const Divider(height: 24),
-            _section('Schedule', [
+            const SizedBox(height: 6),
+            if (approvedOnly) ...[
+              _compactOption(title: 'Audience', subtitle: _compactAudienceLabel,
+                icon: Icons.people_outline, children: _audienceSection(busy)),
+              const Divider(height: 1),
+              _approvedMessage(theme),
+              const Divider(height: 1),
+              _compactOption(title: 'Schedule',
+                subtitle: scheduledAt == null ? 'Send now' : DateFormat('dd MMM, hh:mm a').format(scheduledAt!),
+                icon: Icons.schedule_outlined, children: [
               Wrap(spacing: 8, runSpacing: 8, children: [
                 ChoiceChip(label: const Text('Send now'), selected: scheduledAt == null,
                    onSelected: busy ? null : (selected) { if (selected) setState(() { scheduledAt = null; invalidateSchedule(); }); }),
@@ -1065,20 +1093,48 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 if (scheduleResult != null && scheduleSignature == jsonEncode(advanced))
                   Text('Effective schedule: ${scheduleResult!['resolvedLocalAt']} · ${scheduleResult!['timeZoneId']}\nUTC: ${scheduleResult!['resolvedScheduledAtUtc']}${scheduleResult!['adjustedForQuietHours'] == true ? '\nAdjusted for quiet hours' : ''}'),
               ],
-            ]),
-            const SizedBox(height: 12),
+              ]),
+            ] else ...[
+              _section('Audience', _audienceSection(busy)),
+              _section('Message', [_messageSection(theme)]),
+              _section('Schedule', [
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                ChoiceChip(label: const Text('Send now'), selected: scheduledAt == null,
+                   onSelected: busy ? null : (selected) { if (selected) setState(() { scheduledAt = null; invalidateSchedule(); }); }),
+                ChoiceChip(label: const Text('Schedule'), selected: scheduledAt != null,
+                  onSelected: busy ? null : (selected) { if (selected) chooseSchedule(); }),
+              ]),
+              if (scheduledAt != null) ...[
+                ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.event_outlined),
+                  title: Text(DateFormat('dd MMM yyyy, hh:mm a').format(scheduledAt!)),
+                  trailing: const Icon(Icons.edit_calendar_outlined), onTap: busy ? null : chooseSchedule),
+                if (preservedSchedule)
+                  Text('Existing schedule preserved (device local time). Choose a new date to reschedule.', style: theme.textTheme.bodySmall)
+                else ...[
+                  Text('Time zone: ${effectiveZone.isEmpty ? 'Not configured' : effectiveZone}', style: theme.textTheme.bodySmall),
+                  if (tenantZone.isLoading && zone.text.isEmpty) const LinearProgressIndicator(),
+                  if (tenantZone.hasError && zone.text.isEmpty) TextButton(
+                    onPressed: busy ? null : () => ref.invalidate(campaignTimeZoneProvider),
+                    child: const Text('Retry time zone settings')),
+                ],
+                const SizedBox(height: 8),
+                if (!preservedSchedule) OutlinedButton(onPressed: busy ? null : previewSchedule, child: const Text('Check schedule')),
+                if (scheduleResult != null && scheduleSignature == jsonEncode(advanced))
+                  Text('Effective schedule: ${scheduleResult!['resolvedLocalAt']} · ${scheduleResult!['timeZoneId']}\nUTC: ${scheduleResult!['resolvedScheduledAtUtc']}${scheduleResult!['adjustedForQuietHours'] == true ? '\nAdjusted for quiet hours' : ''}'),
+              ],
+              ]),
+            ],
+            const Divider(height: 1),
             Theme(
               data: theme.copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 shape: const Border(),
                 collapsedShape: const Border(),
+                leading: const Icon(Icons.tune_rounded, size: 21),
                 title: const Text('More options'),
-                subtitle: Text(
-                  scheduledAt != null && !preservedSchedule && customScheduleOptions
-                    ? 'Custom scheduling settings'
-                    : approvedOnly ? 'Test message · Advanced scheduling' : 'Advanced scheduling',
-                  style: theme.textTheme.bodySmall),
+                subtitle: scheduledAt != null && !preservedSchedule && customScheduleOptions
+                    ? Text('Custom scheduling settings', style: theme.textTheme.bodySmall) : null,
                 initiallyExpanded: false,
                 childrenPadding: const EdgeInsets.fromLTRB(0, 4, 0, 10),
                 children: [
