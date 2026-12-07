@@ -546,7 +546,6 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final size = file.size;
       final ext = file.name.split('.').last.toLowerCase();
       if (!extensions.contains(ext)) throw const FormatException('File type does not match the template header.');
-      if (approvedOnly) _updateComposer(() { uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null; });
       final limit = targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24;
       if (size == 0 || size > limit * 1024 * 1024) {
         _updateComposer(() => error = 'File must be between 1 byte and $limit MB.');
@@ -1232,6 +1231,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     template: metaTemplate, bridge: metaBridge,
                     attachment: uploadedAttachment, imageBytes: previewImageBytes,
                     senderName: '${automaticSender?['senderName'] ?? ''}', embedded: true,
+                    loadAttributes: () => ref.read(campaignRepositoryProvider).personalizationCatalog(),
                     onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
                     onChooseMedia: canChoose && requiresHeaderMedia ? _chooseAttachment : null,
                     onRemoveMedia: canChoose && requiresHeaderMedia ? () => _updateComposer(() {
