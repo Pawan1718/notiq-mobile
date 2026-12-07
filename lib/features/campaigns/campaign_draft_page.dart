@@ -86,7 +86,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Map<String,dynamic>? metaTemplate, metaBridge;
   final parameterBindings = <String, CampaignParameterValue>{};
   bool get canEditParameters => approvedOnly && (audience == 1 || audience == 4);
-  Set<String> get allowedParameters => campaignNamedVariables('${metaBridge?['body'] ?? ''}');
+  Set<String> get bodyParameters => campaignNamedVariables('${metaBridge?['body'] ?? ''}');
+  Set<String> get allowedParameters => {...bodyParameters, ...campaignDynamicUrlBindings(metaTemplate).values};
   Map<String, String> get parameterPreview {
     if (!canEditParameters || parameterBindings.isEmpty) return const {};
     final recipient = importedAudience?.recipients.firstOrNull;
@@ -1250,7 +1251,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     attachment: uploadedAttachment, imageBytes: previewImageBytes,
                     senderName: '${automaticSender?['senderName'] ?? ''}', embedded: true,
                     loadAttributes: () => ref.read(campaignRepositoryProvider).personalizationCatalog(),
-                    editableParameters: canEditParameters ? allowedParameters : const <String>{},
+                    editableParameters: canEditParameters ? bodyParameters : const <String>{},
+                    editableActionParameters: canEditParameters ? campaignDynamicUrlBindings(metaTemplate).values.toSet() : const <String>{},
+                    sampleRecipient: importedAudience?.recipients.firstOrNull,
                     parameterBindings: Map.of(parameterBindings), parameterPreview: parameterPreview,
                     onParametersChanged: canEditParameters && !busy ? (values) => _updateComposer(() {
                       parameterBindings..clear()..addAll(values);
