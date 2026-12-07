@@ -248,9 +248,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
         _configRow(icon: Icons.attach_file_outlined, title: 'Attachment',
           value: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
               ? (widget.attachment == null ? '' : 'Attached') : '',
-          onTap: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
-              ? (widget.onChooseMedia == null ? null : () => _openAttachment(format)) : () => _missingComponent('Attachment',
-                  'Choose an approved image, video or document header template to attach media.')),
+          onTap: widget.onChooseMedia == null ? null : () => _openAttachment(format)),
         _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
           value: variables.isEmpty ? '' : !widget.parameterBindings.keys.any(variables.contains) ? '${variables.length}' : '${widget.parameterBindings.keys.where(variables.contains).length}/${variables.length}',
           onTap: variables.isEmpty ? () => _missingComponent('Variables & fallback',
