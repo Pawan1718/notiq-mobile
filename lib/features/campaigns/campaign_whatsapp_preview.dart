@@ -76,7 +76,8 @@ Uri? _safeVideoUri(Object? value) {
 
 class CampaignWhatsAppPreview extends StatefulWidget {
   const CampaignWhatsAppPreview({super.key, required this.template, required this.bridge,
-    required this.attachment, required this.senderName, this.imageBytes});
+    required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate});
+  final VoidCallback? onChooseTemplate;
   final Map<String, dynamic>? template, bridge, attachment;
   final String senderName;
   final Uint8List? imageBytes;
@@ -114,12 +115,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     final actionColor = dark ? const Color(0xff65c6ed) : const Color(0xff0876a3);
     final selected = widget.template != null && widget.bridge != null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: Text('Recipient view', style: theme.textTheme.labelLarge)),
-        if (selected && hasSamples) TextButton(
-          onPressed: () => setState(() => showSamples = !showSamples),
-          child: Text(showSamples ? 'Show variables' : 'Show samples')),
-      ]),
+
       Container(
         decoration: BoxDecoration(
           color: dark ? const Color(0xff0b141a) : const Color(0xffece5dd),
@@ -141,11 +137,11 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
               ])),
             ]),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           if (!selected)
-            Padding(padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 12),
-              child: Text('Choose an approved template to preview the message.',
-                textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)))
+            Center(child: TextButton.icon(onPressed: widget.onChooseTemplate,
+              icon: Icon(Icons.add_comment_outlined, size: 18, color: muted),
+              label: Text('Choose template to preview', style: TextStyle(color: muted, fontSize: 12))))
           else
             Align(alignment: Alignment.centerLeft, child: FractionallySizedBox(widthFactor: .94,
               child: Container(
@@ -193,7 +189,10 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
         ]),
       ),
       if (selected) ...[
-        const SizedBox(height: 6),
+        if (hasSamples) Align(alignment: Alignment.centerRight, child: TextButton(
+          onPressed: () => setState(() => showSamples = !showSamples),
+          child: Text(showSamples ? 'Show variables' : 'Show samples'))),
+        const SizedBox(height: 4),
         Text(showSamples && hasSamples
           ? 'Saved template examples only. Actual recipient values are resolved by the server.'
           : 'Original template text. Actual recipient values are resolved by the server.',
