@@ -433,6 +433,16 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             icon: Icon(searchOpen ? Icons.close_rounded : Icons.search_rounded),
             onPressed: searchOpen ? _closeSearch : () => setState(() => searchOpen = true),
           ),
+          IconButton(
+            tooltip: statusFilter != null || modeFilter != null
+                ? 'Inbox filters, active' : 'Inbox filters',
+            icon: Badge(
+              isLabelVisible: statusFilter != null || modeFilter != null,
+              backgroundColor: colors.primary,
+              child: const Icon(Icons.filter_alt_outlined),
+            ),
+            onPressed: _showAdvancedFilters,
+          ),
           PopupMenuButton<String>(
             tooltip: syncStatus ?? 'Inbox actions',
             offset: const Offset(0, 8),
@@ -440,14 +450,11 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             onSelected: (value) {
               if (value == 'refresh') {
                 _refreshInbox();
-              } else if (value == 'filters') {
-                _showAdvancedFilters();
               }
             },
             itemBuilder: (_) => [
               if (syncStatus != null)
                 PopupMenuItem<String>(enabled: false, child: Text(syncStatus)),
-              const PopupMenuItem(value: 'filters', child: Text('Status & mode filters')),
               PopupMenuItem(value: 'refresh', enabled: !refreshingList, child: const Text('Refresh')),
             ],
           ),

@@ -44,7 +44,10 @@ void main() {
 
     await tester.pumpWidget(page(true));
     expect(focus.hasFocus, isTrue);
-    expect(tester.widget<IconButton>(find.byTooltip('Sending reply')).onPressed, isNull);
+    final sendButton = find.byWidgetPredicate(
+      (widget) => widget is IconButton && widget.tooltip == 'Sending reply',
+    );
+    expect(tester.widget<IconButton>(sendButton).onPressed, isNull);
     await tester.enterText(find.byType(TextField), 'Next draft');
     expect(controller.text, 'Next draft');
 
