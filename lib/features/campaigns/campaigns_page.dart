@@ -7,7 +7,7 @@ import 'campaign_repository.dart';
 import 'campaign_draft_page.dart';
 import '../inbox/widgets/channel_badge.dart';
 
-const _campaignChannels = {0: 'All channels', 4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
+const _campaignChannels = {4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
 
 class CampaignsPage extends ConsumerStatefulWidget {
   const CampaignsPage({super.key});
@@ -22,8 +22,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
   bool searchOpen = false;
   bool _openingCampaign = false;
   String statusView = 'All';
-  int? channelFilter;
-  ({int page, String search, int? status, int? channel}) get filters => (page: page, search: query, status: campaignStatusFilters[statusView], channel: channelFilter);
+  ({int page, String search, int? status, int? channel}) get filters => (page: page, search: query, status: campaignStatusFilters[statusView], channel: null);
   int page = 1;
 
   @override
@@ -55,7 +54,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
     _openingCampaign = true;
     try {
       Widget destination = CampaignDetailPage(id: item.id);
-      if (item.isDraft && _campaignChannels.containsKey(item.channel) && item.channel != 0) {
+      if (item.isDraft && _campaignChannels.containsKey(item.channel)) {
         try {
           final detail = await ref.read(campaignRepositoryProvider).detail(item.id);
           if (detail.canEditDraft) {
@@ -116,37 +115,26 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                   ),
                 ),
               ),
-            Padding(
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: Row(children: [
-                Expanded(child: _CampaignFilter<int>(
-                  label: 'Channel',
-                  value: channelFilter ?? 0,
-                  choices: _campaignChannels,
-                  onChanged: (value) {
-                    if (value == (channelFilter ?? 0)) return;
-                    setState(() {
-                      channelFilter = value == 0 ? null : value;
-                      page = 1;
-                    });
-                  },
-                )),
-                const SizedBox(width: 8),
-                Expanded(child: _CampaignFilter<String>(
-                  label: 'Status',
-                  value: statusView,
-                  choices: {
-                    for (final status in campaignStatusFilters.keys)
-                      status: status == 'All' ? 'All statuses' : status,
-                  },
-                  onChanged: (value) {
-                    if (value == statusView) return;
-                    setState(() {
-                      statusView = value;
-                      page = 1;
-                    });
-                  },
-                )),
+                for (final status in campaignStatusFilters.keys)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: ChoiceChip(
+                      label: Text(status),
+                      selected: statusView == status,
+                      showCheckmark: false,
+                      onSelected: (selected) {
+                        if (!selected) return;
+                        setState(() {
+                          statusView = status;
+                          page = 1;
+                        });
+                      },
+                    ),
+                  ),
               ]),
             ),
             Expanded(
@@ -171,10 +159,10 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                             Icon(Icons.campaign_outlined, size: 48,
                                 color: theme.colorScheme.onSurfaceVariant),
                             const SizedBox(height: 12),
-                            Text(query.isEmpty && statusView == 'All' && channelFilter == null ? 'No campaigns yet' : 'No matching campaigns',
+                            Text(query.isEmpty && statusView == 'All' ? 'No campaigns yet' : 'No matching campaigns',
                                 style: theme.textTheme.titleMedium),
                             const SizedBox(height: 6),
-                            Text(query.isEmpty && statusView == 'All' && channelFilter == null
+                            Text(query.isEmpty && statusView == 'All'
                                 ? 'Create a draft to get started.'
                                 : 'Try another filter or search.',
                                 style: theme.textTheme.bodySmall),
@@ -197,51 +185,6 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CampaignFilter<T> extends StatelessWidget {
-  const _CampaignFilter({
-    required this.label, required this.value, required this.choices, required this.onChanged,
-  });
-
-  final String label;
-  final T value;
-  final Map<T, String> choices;
-  final ValueChanged<T> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Semantics(
-      label: label,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: theme.colorScheme.outlineVariant),
-        ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<T>(
-            value: value,
-            isExpanded: true,
-            borderRadius: BorderRadius.circular(10),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            icon: const Icon(Icons.expand_more_rounded, size: 18),
-            items: [
-              for (final choice in choices.entries)
-                DropdownMenuItem(
-                  value: choice.key,
-                  child: Text(choice.value, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-            ],
-            onChanged: (next) {
-              if (next != null) onChanged(next);
-            },
-          ),
         ),
       ),
     );
