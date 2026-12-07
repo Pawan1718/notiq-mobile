@@ -41,7 +41,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   int channel = 4;
   int audience = 3;
   bool saving = false;
-  int step = 0;
+  bool get isNewCampaign => widget.id == null && widget.seed == null && widget.existing == null;
   DateTime? scheduledAt;
   String? error;
   @override
@@ -433,161 +433,73 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     );
   }
 
-  Widget _messageStep(ThemeData theme) {
+  Widget _messageSection(ThemeData theme) {
     final colors = theme.colorScheme;
     final templates = ref.watch(campaignTemplatesProvider);
     final selectedId = optional(template);
     final selectedTemplate = templates.valueOrNull
         ?.where((item) => number(item['id']) == selectedId)
         .firstOrNull;
-    return Column(children: [
-      if (useTemplate)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Row(children: [
-            const Icon(Icons.article_outlined, size: 18),
-            const SizedBox(width: 8),
-            Expanded(child: Text(
-              (selectedTemplate?['name'] ?? 'Selected template').toString(),
-              maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelLarge)),
-            TextButton(onPressed: _chooseTemplate, child: const Text('Change')),
-            IconButton(
-              tooltip: 'Remove template',
-              onPressed: _removeTemplate,
-              icon: const Icon(Icons.close_rounded, size: 20)),
-          ]),
-        ),
-      if (useTemplate)
-        Expanded(child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          children: [
-            if (selectedTemplate != null)
-              Card(
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (channel == 2 &&
-                          (selectedTemplate['subject'] ?? '').toString().isNotEmpty) ...[
-                        Text(selectedTemplate['subject'].toString(),
-                          style: theme.textTheme.titleSmall),
-                        const SizedBox(height: 10),
-                      ],
-                      SelectableText((selectedTemplate['body'] ?? '').toString()),
-                    ],
-                  ),
-                ),
-              )
-            else
-              Text('Template unavailable. Choose another template.',
-                style: theme.textTheme.bodySmall),
-            const SizedBox(height: 8),
-            Text('Template content is managed on Notiq Web.',
-              style: theme.textTheme.bodySmall),
-          ],
-        ))
-      else ...[
-        if (channel == 2)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: TextField(controller: subject,
-              decoration: const InputDecoration(labelText: 'Email subject'),
-            ),
-          ),
-        Expanded(child: Container(
-          width: double.infinity,
-          color: colors.surfaceContainerLowest,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 28, 16, 20),
-            children: [
-              Center(child: Text('Message preview · not sent',
-                style: theme.textTheme.bodySmall)),
-              const SizedBox(height: 22),
-              if (body.text.trim().isNotEmpty || uploadedAttachment != null)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 300),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: colors.primaryContainer,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      padding: const EdgeInsets.all(14),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (body.text.trim().isNotEmpty)
-                            SelectableText(body.text, style: TextStyle(
-                              color: colors.onPrimaryContainer)),
-                          if (uploadedAttachment != null) ...[
-                            if (body.text.isNotEmpty) const SizedBox(height: 10),
-                            Row(mainAxisSize: MainAxisSize.min, children: [
-                              Icon(Icons.attach_file_rounded,
-                                color: colors.onPrimaryContainer, size: 18),
-                              const SizedBox(width: 6),
-                              Flexible(child: Text(
-                                uploadedAttachment!['attachmentName'].toString(),
-                                style: TextStyle(color: colors.onPrimaryContainer),
-                                overflow: TextOverflow.ellipsis)),
-                            ]),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              else
-                Center(child: Text('Start typing to preview your message',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall)),
-            ],
-          ),
-        )),
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        const Icon(Icons.article_outlined, size: 18),
+        const SizedBox(width: 8),
+        Expanded(child: Text(
+          useTemplate ? (selectedTemplate?['name'] ?? 'Selected template').toString() : 'Custom message',
+          maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelLarge)),
+        TextButton(onPressed: saving || uploading ? null : _chooseTemplate,
+          child: Text(useTemplate ? 'Change' : 'Use template')),
+        if (useTemplate)
+          IconButton(tooltip: 'Remove template', onPressed: saving || uploading ? null : _removeTemplate,
+            icon: const Icon(Icons.close_rounded, size: 20)),
+      ]),
+      if (useTemplate) ...[
+        if (selectedTemplate != null)
+          Container(
+            decoration: BoxDecoration(color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12)),
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (channel == 2 && (selectedTemplate['subject'] ?? '').toString().isNotEmpty)
+                Text(selectedTemplate['subject'].toString(), style: theme.textTheme.titleSmall),
+              SelectableText((selectedTemplate['body'] ?? '').toString()),
+            ]),
+          )
+        else Text('Template unavailable. Choose another template.', style: theme.textTheme.bodySmall),
+        const SizedBox(height: 6),
+        Text('Template content is managed on Notiq Web.', style: theme.textTheme.bodySmall),
+      ] else ...[
+        if (channel == 2) ...[
+          TextField(controller: subject, enabled: !saving, decoration: const InputDecoration(labelText: 'Email subject')),
+          const SizedBox(height: 10),
+        ],
+        TextField(controller: body, enabled: !saving, minLines: 3, maxLines: 6,
+          keyboardType: TextInputType.multiline, textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(hintText: 'Type a message…')),
+        Row(children: [
+          IconButton(tooltip: 'Message tools', onPressed: saving || uploading ? null : _showTools,
+            icon: const Icon(Icons.add_circle_outline_rounded)),
+          const Spacer(),
+          Text('${body.text.characters.length} characters', style: theme.textTheme.bodySmall),
+        ]),
         if (uploadedAttachment != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-            child: InputChip(
-              label: Text(uploadedAttachment!['attachmentName'].toString(),
-                overflow: TextOverflow.ellipsis),
-              onDeleted: () => setState(() => uploadedAttachment = null),
-            ),
-          ),
+          Align(alignment: Alignment.centerLeft, child: InputChip(
+            label: Text(uploadedAttachment!['attachmentName'].toString(), overflow: TextOverflow.ellipsis),
+            onDeleted: saving || uploading ? null : () => setState(() => uploadedAttachment = null))),
         if (uploading) const LinearProgressIndicator(),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            IconButton.filledTonal(
-              tooltip: 'Message tools',
-              onPressed: uploading ? null : _showTools,
-              icon: const Icon(Icons.add_rounded),
-            ),
-            const SizedBox(width: 8),
-            Expanded(child: TextField(
-              controller: body,
-              minLines: 1,
-              maxLines: 5,
-              keyboardType: TextInputType.multiline,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                hintText: 'Type a message…',
-                isDense: true,
-              ),
-            )),
-
-          ]),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(right: 16, bottom: 6),
-          child: Align(alignment: Alignment.centerRight,
-            child: Text('${body.text.characters.length} characters',
-              style: theme.textTheme.bodySmall)),
-        ),
       ],
     ]);
   }
+
+  Widget _section(String title, List<Widget> children) => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(padding: const EdgeInsets.all(14), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [Text(title, style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 12), ...children],
+    )),
+  );
 
   Widget _summaryRow(String label, String value) {
     return Padding(
@@ -611,58 +523,23 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Widget build(BuildContext context) {
     ref.watch(campaignTemplatesProvider);
     final theme = Theme.of(context);
-    final steps = ['Setup', 'Message', 'Review & schedule'];
+    final busy = saving || uploading;
+    bool currentPreflight = false;
+    if (checked != null) {
+      try { currentPreflight = checkedSignature == jsonEncode(request()); } catch (_) {}
+    }
     return Scaffold(
       appBar: AppBar(title: Text(widget.id == null ? 'Create campaign' : 'Edit campaign draft')),
-      body: SafeArea(
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Step ${step + 1} of 3 · ${steps[step]}',
-                style: theme.textTheme.titleMedium),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: (step + 1) / steps.length,
-                borderRadius: BorderRadius.circular(6)),
-            ]),
-          ),
-          Expanded(child: step == 1 ? _messageStep(theme) : ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (step == 0) ...[
-                const SizedBox(height: 2),
-                TextField(controller: name,
-                  decoration: const InputDecoration(
-                    labelText: 'Campaign name',
-                    helperText: 'Auto-filled · you can rename it',
-                  )),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<int>(
-                  initialValue: audience,
-                  decoration: const InputDecoration(labelText: 'Audience'),
-                  items: const [
-                    DropdownMenuItem(value: 1, child: Text('Manual recipients')),
-                    DropdownMenuItem(value: 2, child: Text('All contacts')),
-                    DropdownMenuItem(value: 3, child: Text('Contact group')),
-                  ],
-                  onChanged: saving ? null : (value) =>
-                    setState(() { audience = value ?? 3; error = null; }),
-                ),
-                if (audience == 1) TextField(controller: manual, minLines: 4, maxLines: 8, decoration: const InputDecoration(labelText: 'Manual recipients', helperText: 'One address or name,address per line')),
-                if (audience == 3) ...[
-                  const SizedBox(height: 16),
-                  lookupField(
-                    label: 'Contact group',
-                    controller: group,
-                    source: ref.watch(campaignGroupsProvider),
-                    requiredValue: true,
-                  ),
-                ],
-              ],
-              if (step == 0) ...[
-                const SizedBox(height: 22),
-                Text('Channel', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 16),
+      body: SafeArea(top: false, bottom: false, child: AbsorbPointer(
+        absorbing: busy,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          children: [
+            _section('Campaign details', [
+              TextField(controller: name, onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Campaign name')),
+              const SizedBox(height: 12),
+              if (!isNewCampaign) ...[
                 DropdownButtonFormField<int>(
                   initialValue: channel,
                   decoration: const InputDecoration(labelText: 'Channel'),
@@ -671,168 +548,110 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     DropdownMenuItem(value: 3, child: Text('SMS')),
                     DropdownMenuItem(value: 4, child: Text('WhatsApp')),
                   ],
-                  onChanged: widget.id != null || saving || uploading ? null : (value) =>
-                    setState(() {
-                      channel = value ?? 4;
-                      provider.clear();
-                      template.clear();
-                      useTemplate = false;
-                      uploadedAttachment = null;
-                    }),
-                ),
-                const SizedBox(height: 16),
-                lookupField(
-                  label: 'Provider',
-                  controller: provider,
-                  source: ref.watch(campaignProvidersProvider),
-                ),
-              ],
-              if (step == 2) ...[
-                Text('Schedule', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 10),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Column(children: [
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                      leading: Icon(scheduledAt == null
-                          ? Icons.radio_button_checked : Icons.radio_button_unchecked),
-                      onTap: saving ? null : () => setState(() => scheduledAt = null),
-                      title: const Text('Save without schedule'),
-                      subtitle: const Text('You can schedule or publish later'),
-                    ),
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                      leading: Icon(scheduledAt != null
-                          ? Icons.radio_button_checked : Icons.radio_button_unchecked),
-                      onTap: saving ? null : chooseSchedule,
-                      title: const Text('Schedule for later'),
-                      subtitle: scheduledAt == null
-                          ? const Text('Choose a date and time')
-                          : Text(DateFormat('dd MMM yyyy, hh:mm a').format(scheduledAt!)),
-                    ),
-                    if (scheduledAt != null)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 12, bottom: 8),
-                          child: TextButton.icon(
-                            onPressed: saving ? null : chooseSchedule,
-                            icon: const Icon(Icons.edit_calendar_outlined, size: 18),
-                            label: const Text('Change time'),
-                          ),
-                        ),
-                      ),
-                  ]),
-                ),
-                const SizedBox(height: 22),
-                if (scheduledAt != null) ...[
-                  TextField(controller: zone, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Time zone', hintText: 'Asia/Kolkata')),
-                  TextField(controller: quietStart, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Quiet hours start (HH:mm)')),
-                  TextField(controller: quietEnd, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Quiet hours end (HH:mm)')),
-                  SwitchListTile(title: const Text('Shift outside quiet hours'), value: shiftQuiet, onChanged: saving ? null : (v) => setState(() => shiftQuiet = v)),
-                  TextField(controller: lead, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Minimum lead minutes')),
-                  OutlinedButton(onPressed: saving ? null : previewSchedule, child: const Text('Preview schedule')),
-                  if (scheduleResult != null && scheduleSignature == jsonEncode(advanced)) Text('Effective schedule: ${scheduleResult!['resolvedScheduledAtUtc']}'),
-                ],
-                Text('Campaign summary', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 10),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    child: Column(children: [
-                      _summaryRow('Name', name.text),
-                      const Divider(height: 1),
-                      _summaryRow('Audience', audience == 2
-                          ? 'All contacts' : audience == 1 ? 'Manual recipients' : 'Contact group'),
-                      const Divider(height: 1),
-                      _summaryRow('Channel', switch (channel) {
-                        2 => 'Email', 3 => 'SMS', _ => 'WhatsApp'
-                      }),
-                      const Divider(height: 1),
-                      _summaryRow('Provider', provider.text.isEmpty
-                          ? 'Default' : 'Selected provider'),
-                      const Divider(height: 1),
-                      _summaryRow('Message', useTemplate && template.text.isNotEmpty
-                          ? 'Template' : 'Custom message'),
-                    ]),
-                  ),
+                  onChanged: widget.id != null || busy ? null : (value) => setState(() {
+                    channel = value ?? 4; provider.clear(); template.clear();
+                    useTemplate = false; uploadedAttachment = null; error = null;
+                  }),
                 ),
                 const SizedBox(height: 12),
-                OutlinedButton(onPressed: saving || uploading ? null : preflight, child: const Text('Run preflight')),
-                if (checked != null) ...[
-                  Text('Audience: ${checked!['totalRecipients']} · Ready: ${checked!['readyRecipients']} · Blocked: ${checked!['blockedRecipients']}'),
-                  for (final blocker in (checked!['blockers'] as List? ?? [])) Text('$blocker'),
-                  Text('Provider: ${checked!['providerMessage'] ?? ''}'), Text('Plan: ${checked!['planLimitMessage'] ?? ''}'),
-                  FilledButton(onPressed: saving || uploading || checked?['readyToSend'] != true ? null : () => save(launch: true), child: Text(scheduledAt == null ? 'Launch campaign' : 'Schedule campaign')),
-                ],
-                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Icon(Icons.info_outline_rounded, size: 18,
-                      color: theme.colorScheme.onSurfaceVariant),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(
-                    'Save draft does not send messages. Publishing is a separate confirmed action.',
-                    style: theme.textTheme.bodySmall,
-                  )),
-                ]),
               ],
-              if (error != null) ...[
-                const SizedBox(height: 12),
-                Text(error!, style: TextStyle(color: theme.colorScheme.error)),
-              ],
-            ],
-          )),
-          if (step == 1 && error != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Text(error!, style: TextStyle(color: theme.colorScheme.error)),
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-            child: Row(children: [
-              if (step > 0)
-                IconButton.outlined(
-                  tooltip: 'Previous step',
-                  onPressed: saving || uploading ? null : () =>
-                      setState(() { step--; error = null; }),
-                  icon: const Icon(Icons.arrow_back_rounded),
-                ),
-              const Spacer(),
-              if (step < 2) IconButton.filled(
-                tooltip: 'Next step',
-                onPressed: saving || uploading ? null : () {
-                  if (step == 0 &&
-                      (name.text.trim().isEmpty ||
-                      (audience == 3 && optional(group) == null))) {
-                    setState(() => error = 'Select a contact group to continue.');
-                    return;
-                  }
-                  if (step == 1 && (useTemplate
-                      ? optional(template) == null
-                      : body.text.trim().isEmpty && uploadedAttachment == null)) {
-                    setState(() => error = useTemplate
-                        ? 'Choose a template to continue.'
-                        : 'Write your message to continue.');
-                    return;
-                  }
-                  if (step < 2) {
-                    setState(() { step++; error = null; });
-                  } else {
-                    save();
-                  }
-                },
-                icon: const Icon(Icons.arrow_forward_rounded),
-              )
-              else FilledButton(
-                onPressed: saving || uploading ? null : () => save(),
-                child: Text(saving ? 'Saving...' : 'Save draft'),
-              ),
+              lookupField(label: 'Provider', controller: provider,
+                source: ref.watch(campaignProvidersProvider)),
             ]),
-          ),
+            const SizedBox(height: 12),
+            _section('Audience', [
+              DropdownButtonFormField<int>(
+                initialValue: audience, decoration: const InputDecoration(labelText: 'Audience'),
+                items: const [
+                  DropdownMenuItem(value: 1, child: Text('Manual recipients')),
+                  DropdownMenuItem(value: 2, child: Text('All contacts')),
+                  DropdownMenuItem(value: 3, child: Text('Contact group')),
+                ],
+                onChanged: busy ? null : (value) => setState(() { audience = value ?? 3; error = null; }),
+              ),
+              if (audience == 1) ...[
+                const SizedBox(height: 12),
+                TextField(controller: manual, onChanged: (_) => setState(() {}),
+                  minLines: 4, maxLines: 8, decoration: const InputDecoration(
+                    labelText: 'Paste numbers', helperText: 'One address or name,address per line')),
+              ],
+              if (audience == 3) ...[
+                const SizedBox(height: 12),
+                lookupField(label: 'Contact group', controller: group,
+                  source: ref.watch(campaignGroupsProvider), requiredValue: true),
+              ],
+            ]),
+            const SizedBox(height: 12),
+            _section('Message', [_messageSection(theme)]),
+            const SizedBox(height: 12),
+            _section('Sending', [
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                ChoiceChip(label: const Text('Send now'), selected: scheduledAt == null,
+                  onSelected: busy ? null : (selected) { if (selected) setState(() { scheduledAt = null; error = null; }); }),
+                ChoiceChip(label: const Text('Schedule'), selected: scheduledAt != null,
+                  onSelected: busy ? null : (selected) { if (selected) chooseSchedule(); }),
+              ]),
+              if (scheduledAt != null) ...[
+                ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.event_outlined),
+                  title: Text(DateFormat('dd MMM yyyy, hh:mm a').format(scheduledAt!)),
+                  trailing: const Icon(Icons.edit_calendar_outlined), onTap: busy ? null : chooseSchedule),
+                TextField(controller: zone, onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'Time zone', hintText: 'Asia/Kolkata')),
+                const SizedBox(height: 8),
+                ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Advanced scheduling'), children: [
+                  TextField(controller: quietStart, onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(labelText: 'Quiet hours start (HH:mm)')),
+                  const SizedBox(height: 8),
+                  TextField(controller: quietEnd, onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(labelText: 'Quiet hours end (HH:mm)')),
+                  SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Shift outside quiet hours'),
+                    value: shiftQuiet, onChanged: busy ? null : (v) => setState(() => shiftQuiet = v)),
+                  TextField(controller: lead, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Minimum lead minutes')),
+                ]),
+                OutlinedButton(onPressed: busy ? null : previewSchedule, child: const Text('Check schedule')),
+                if (scheduleResult != null && scheduleSignature == jsonEncode(advanced))
+                  Text('Effective schedule: ${scheduleResult!['resolvedScheduledAtUtc']}'),
+              ],
+            ]),
+            const SizedBox(height: 12),
+            _section('Review', [
+              _summaryRow('Audience', audience == 2 ? 'All contacts' : audience == 1 ? 'Manual recipients' : 'Contact group'),
+              _summaryRow('Message', useTemplate ? 'Template' : 'Custom message'),
+              OutlinedButton(onPressed: busy ? null : preflight, child: const Text('Check recipient eligibility')),
+              if (currentPreflight) ...[
+                Text('Selected: ${checked!['totalRecipients']} · Ready: ${checked!['readyRecipients']} · Excluded: ${checked!['blockedRecipients']}'),
+                for (final blocker in (checked!['blockers'] as List? ?? [])) Text('$blocker', style: TextStyle(color: theme.colorScheme.error)),
+                Text('Provider: ${checked!['providerMessage'] ?? ''}', style: theme.textTheme.bodySmall),
+                Text('Plan: ${checked!['planLimitMessage'] ?? ''}', style: theme.textTheme.bodySmall),
+              ] else if (checked != null)
+                Text('Campaign changed. Check eligibility again.', style: theme.textTheme.bodySmall),
+              const SizedBox(height: 8),
+              Text('Saving a draft does not send messages.', style: theme.textTheme.bodySmall),
+            ]),
+            if (error != null) ...[
+              const SizedBox(height: 12),
+              Text(error!, style: TextStyle(color: theme.colorScheme.error)),
+            ],
+          ],
+        ),
+      )),
+      bottomNavigationBar: SafeArea(top: false, child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (busy) const LinearProgressIndicator(),
+          if (error != null) Padding(padding: const EdgeInsets.only(bottom: 6),
+            child: Text(error!, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: theme.colorScheme.error))),
+          Row(children: [
+            Expanded(child: OutlinedButton(onPressed: busy ? null : () => save(), child: const Text('Save draft'))),
+            const SizedBox(width: 8),
+            Expanded(child: FilledButton(
+              onPressed: busy || !currentPreflight || checked?['readyToSend'] != true ? null : () => save(launch: true),
+              child: Text(scheduledAt == null ? 'Send campaign' : 'Schedule'))),
+          ]),
         ]),
-      ),
+      )),
     );
   }
 }
