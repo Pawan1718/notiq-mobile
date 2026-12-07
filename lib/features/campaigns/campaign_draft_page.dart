@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'campaign_whatsapp_preview.dart';
+import '../../core/theme/notiq_theme.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1136,16 +1137,38 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Widget _chatComposer(ThemeData theme, AsyncValue<List<Map<String,dynamic>>> senders, bool currentPreflight) {
-    final colors = theme.colorScheme;
+    final chatTheme = NotiqTheme.conversation(theme);
+    final colors = chatTheme.colorScheme;
     final busy = composerBusy;
-    final dark = theme.brightness == Brightness.dark;
-    final chatBackground = dark ? const Color(0xff0b141a) : const Color(0xffece5dd);
     final canChoose = !busy && effectiveSenderId != null;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return Scaffold(
+    final selectedGroup = ref.watch(campaignGroupsProvider).valueOrNull?.where(
+      (entry) => number(entry['id']) == optional(group) && entry['isActive'] != false).firstOrNull;
+    final imported = importedAudience;
+    final audienceReady = audience == 2 || (audience == 3 && selectedGroup != null) ||
+        ((audience == 1 || audience == 4) && imported != null &&
+          imported.recipients.isNotEmpty && imported.overflow == 0 && importedConsentConfirmed);
+    final canSend = canChoose && currentMetaSelection && audienceReady &&
+        name.text.trim().isNotEmpty && (!requiresHeaderMedia || uploadedAttachment != null) &&
+        scheduleValidation == null && metaBlocker(metaTemplate!).isEmpty;
+    final empty = !currentMetaSelection && !senders.isLoading && !senders.hasError &&
+        effectiveSenderId != null && !preparingMeta && error == null;
+    return Theme(data: chatTheme, child: Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: const Text('New campaign'),
+        toolbarHeight: 70,
+        titleSpacing: 0,
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('New campaign', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          SizedBox(height: 32, child: TextField(controller: name, enabled: !busy,
+            style: theme.textTheme.bodySmall,
+            onChanged: (_) => _updateComposer(() { checked = null; checkedSignature = null; }),
+            decoration: const InputDecoration(isDense: true, hintText: 'Campaign name',
+              suffixIcon: Icon(Icons.edit_outlined, size: 14),
+              suffixIconConstraints: BoxConstraints(minWidth: 26, minHeight: 26),
+              filled: false, border: InputBorder.none, enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none, contentPadding: EdgeInsets.symmetric(vertical: 6)))),
+        ]),
         actions: [
           PopupMenuButton<String>(enabled: !busy, tooltip: 'Campaign options',
             onSelected: _composerMenu, itemBuilder: (_) => const [
@@ -1158,87 +1181,103 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       ),
       body: SafeArea(top: false, bottom: false, child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child:
-            TextField(controller: name, enabled: !busy,
-              onChanged: (_) => _updateComposer(() { checked = null; checkedSignature = null; }),
-              decoration: const InputDecoration(isDense: true, hintText: 'Campaign name',
-                suffixIcon: Icon(Icons.edit_outlined, size: 18), filled: false,
-                border: InputBorder.none, enabledBorder: InputBorder.none,
-                contentPadding: EdgeInsets.symmetric(vertical: 8)))),
-          const Divider(height: 1),
-          Material(color: colors.surface, child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 16), dense: true,
-            leading: Text('To:', style: theme.textTheme.bodyMedium),
-            title: Text(_compactAudienceLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
-            trailing: const Icon(Icons.add_circle_outline, size: 22),
-            onTap: busy ? null : _openAudience)),
-          const Divider(height: 1),
-          Expanded(child: Material(color: chatBackground, child: AbsorbPointer(
+          Material(color: colors.surface, child: InkWell(onTap: busy ? null : _openAudience,
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(children: [
+                Text('To:', style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+                const SizedBox(width: 10),
+                Flexible(child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(color: colors.surfaceContainerHighest, borderRadius: BorderRadius.circular(20)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(audienceReady ? Icons.people_outline : Icons.add, size: 16, color: colors.onSurfaceVariant),
+                    const SizedBox(width: 5),
+                    Flexible(child: Text(audienceReady ? _compactAudienceLabel : 'Select audience',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelMedium)),
+                  ]))),
+                const Spacer(),
+                Icon(Icons.chevron_right, size: 18, color: colors.onSurfaceVariant),
+              ])))),
+          Divider(height: 1, color: colors.outlineVariant),
+          Expanded(child: Material(color: chatTheme.scaffoldBackgroundColor, child: AbsorbPointer(
             absorbing: busy,
-            child: ListView(
+            child: LayoutBuilder(builder: (ctx, constraints) => ListView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
               children: [
                 if (senders.isLoading || preparingMeta || uploading) const LinearProgressIndicator(),
                 if (senders.hasError) Row(children: [
-                  Expanded(child: Text('Could not load WhatsApp configuration.',
-                    style: TextStyle(color: dark ? Colors.white70 : const Color(0xff334155)))),
+                  Expanded(child: Text('Could not load WhatsApp configuration.', style: theme.textTheme.bodySmall)),
                   TextButton(onPressed: () => ref.invalidate(campaignProvidersProvider), child: const Text('Retry')),
                 ]) else if (!senders.isLoading && effectiveSenderId == null)
                   Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(
-                    'Configure an active default WhatsApp sender in Settings.',
-                    style: TextStyle(color: dark ? Colors.white70 : const Color(0xff334155)))),
+                    'Configure an active default WhatsApp sender in Settings.', style: theme.textTheme.bodySmall)),
                 if (metaTemplate != null && !currentMetaSelection)
                   const Text('Sender changed. Choose a template again.'),
-                CampaignWhatsAppPreview(
-                  key: ValueKey(currentMetaSelection ? (metaTemplate?['id']) : null),
-                  template: currentMetaSelection ? metaTemplate : null,
-                  bridge: currentMetaSelection ? metaBridge : null,
-                  attachment: currentMetaSelection ? uploadedAttachment : null,
-                  imageBytes: currentMetaSelection ? previewImageBytes : null,
-                  senderName: '${automaticSender?['senderName'] ?? ''}', embedded: true,
-                  onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
-                  onChooseMedia: canChoose && currentMetaSelection && requiresHeaderMedia ? _chooseAttachment : null,
-                  onRemoveMedia: canChoose && currentMetaSelection && requiresHeaderMedia ? () => _updateComposer(() {
-                    uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
-                  }) : null,
-                ),
+                if (empty)
+                  SizedBox(height: (constraints.maxHeight - 32).clamp(120.0, double.infinity).toDouble(),
+                    child: Center(child: TextButton(onPressed: canChoose ? _chooseApprovedTemplate : null,
+                      style: TextButton.styleFrom(foregroundColor: colors.onSurfaceVariant,
+                        padding: const EdgeInsets.all(20)),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.article_outlined, size: 30),
+                        const SizedBox(height: 10),
+                        Text('Select a template', style: theme.textTheme.titleSmall?.copyWith(color: colors.onSurface)),
+                        const SizedBox(height: 4),
+                        Text('Preview your message', style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+                      ]))))
+                else if (currentMetaSelection)
+                  CampaignWhatsAppPreview(
+                    key: ValueKey(metaTemplate?['id']),
+                    template: metaTemplate, bridge: metaBridge,
+                    attachment: uploadedAttachment, imageBytes: previewImageBytes,
+                    senderName: '${automaticSender?['senderName'] ?? ''}', embedded: true,
+                    onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
+                    onChooseMedia: canChoose && requiresHeaderMedia ? _chooseAttachment : null,
+                    onRemoveMedia: canChoose && requiresHeaderMedia ? () => _updateComposer(() {
+                      uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
+                    }) : null,
+                  ),
                 if (currentPreflight) ...[
                   const SizedBox(height: 12),
                   Text('${checked!['readyRecipients']} eligible · ${checked!['blockedRecipients']} excluded',
-                    style: TextStyle(color: dark ? Colors.white70 : const Color(0xff334155))),
+                    style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
                   for (final blocker in (checked!['blockers'] as List? ?? []))
-                    Text('$blocker', style: TextStyle(color: dark ? const Color(0xffffb4ab) : const Color(0xff9f1239))),
+                    Text('$blocker', style: TextStyle(color: colors.error)),
                 ],
                 if (error != null) Padding(padding: const EdgeInsets.only(top: 8),
-                  child: Text(error!, style: TextStyle(color: dark ? const Color(0xffffb4ab) : const Color(0xff9f1239)))),
+                  child: Text(error!, style: TextStyle(color: colors.error))),
               ],
-            ),
+            )),
           ))),
         ],
       )),
       bottomNavigationBar: keyboardOpen ? null : Material(color: colors.surface,
         child: SafeArea(top: false, child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (busy) const LinearProgressIndicator(),
             Row(children: [
               Expanded(child: TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: colors.onSurfaceVariant),
                 onPressed: canChoose ? _chooseApprovedTemplate : null,
-                icon: const Icon(Icons.article_outlined, size: 20),
+                icon: const Icon(Icons.article_outlined, size: 18),
                 label: const Text('Template'))),
               Expanded(child: TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: colors.onSurfaceVariant),
                 onPressed: busy ? null : _openSchedule,
-                icon: const Icon(Icons.schedule_outlined, size: 20),
+                icon: const Icon(Icons.schedule_outlined, size: 18),
                 label: Text(scheduledAt == null ? 'Send now' : DateFormat('dd MMM, HH:mm').format(scheduledAt!),
                   maxLines: 1, overflow: TextOverflow.ellipsis))),
             ]),
-            FilledButton.icon(onPressed: busy ? null : () => save(launch: true),
+            FilledButton.icon(onPressed: canSend ? () => save(launch: true) : null,
+              style: FilledButton.styleFrom(minimumSize: const Size(64, 48)),
               icon: const Icon(Icons.send_rounded, size: 18),
               label: Text(scheduledAt == null ? 'Send campaign' : 'Schedule campaign')),
           ]),
         )),
       ),
-    );
+    ));
   }
 
 
