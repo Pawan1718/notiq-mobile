@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import 'campaign_whatsapp_preview.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -78,12 +80,13 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   bool useTemplate = false;
   bool preparingMeta = false;
   Map<String,dynamic>? metaTemplate, metaBridge;
+  Uint8List? previewImageBytes;
   bool get approvedOnly => channel == 4 && widget.id == null;
   String get headerFormat => '${metaBridge?['headerFormat'] ?? ''}'.toUpperCase();
   bool get requiresHeaderMedia => metaBridge?['requiresHeaderMedia'] == true;
   bool get composerBusy => saving || uploading || readingCsv || preparingMeta;
   void clearMetaSelection() {
-    metaTemplate = null; metaBridge = null; template.clear();
+    metaTemplate = null; metaBridge = null; previewImageBytes = null; template.clear();
     useTemplate = false; uploadedAttachment = null;
     checked = null; checkedSignature = null;
   }
@@ -344,7 +347,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final size = file.size;
       final ext = file.name.split('.').last.toLowerCase();
       if (!extensions.contains(ext)) throw const FormatException('File type does not match the template header.');
-      if (approvedOnly) setState(() { uploadedAttachment = null; checked = null; checkedSignature = null; });
+      if (approvedOnly) setState(() { uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null; });
       final limit = targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24;
       if (size == 0 || size > limit * 1024 * 1024) {
         setState(() => error = 'File must be between 1 byte and $limit MB.');
@@ -359,7 +362,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
         channel: targetChannel, name: file.name, bytes: bytes,
       );
-      if (mounted && channel == targetChannel && (!approvedOnly || optional(template) == targetTemplate)) setState(() { uploadedAttachment = uploaded; checked = null; checkedSignature = null; });
+      if (mounted && channel == targetChannel && (!approvedOnly || optional(template) == targetTemplate)) setState(() { uploadedAttachment = uploaded; previewImageBytes = approvedOnly && headerFormat == 'IMAGE' ? bytes : null; checked = null; checkedSignature = null; });
     } catch (_) {
       if (mounted) setState(() => error = 'Upload failed. Please retry.');
     } finally {
@@ -401,9 +404,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         Text('${selected['name']}', style: theme.textTheme.titleSmall),
         Text('${selected['language']} · ${selected['category']}', style: theme.textTheme.bodySmall),
         const SizedBox(height: 8),
-        Container(padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerLow, borderRadius: BorderRadius.circular(12)),
-          child: SelectableText(text)),
+        // The separate recipient preview renders the approved template body.
         if (variables.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text('Personalization', style: theme.textTheme.labelLarge),
@@ -417,7 +418,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             label: Text(uploadedAttachment == null ? 'Upload header media' : 'Replace header media')),
           if (uploadedAttachment != null)
             InputChip(label: Text('${uploadedAttachment!['attachmentName']}', overflow: TextOverflow.ellipsis),
-              onDeleted: composerBusy ? null : () => setState(() { uploadedAttachment = null; checked = null; checkedSignature = null; })),
+              onDeleted: composerBusy ? null : () => setState(() { uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null; })),
           if (uploading) const LinearProgressIndicator(),
         ],
       ],
@@ -790,6 +791,14 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             _section('Audience', _audienceSection(busy)),
             const SizedBox(height: 12),
             _section('Message', [_messageSection(theme)]),
+            if (approvedOnly) ...[
+              const SizedBox(height: 12),
+              _section('WhatsApp preview', [CampaignWhatsAppPreview(
+                key: ValueKey(metaTemplate?['id']), template: metaTemplate, bridge: metaBridge,
+                attachment: uploadedAttachment, imageBytes: previewImageBytes,
+                senderName: '${(ref.watch(campaignProvidersProvider).valueOrNull ?? []).where((entry) => number(entry['id']) == optional(provider)).firstOrNull?['displayName'] ?? ''}',
+              )]),
+            ],
             const SizedBox(height: 12),
             _section('Sending', [
               Wrap(spacing: 8, runSpacing: 8, children: [
