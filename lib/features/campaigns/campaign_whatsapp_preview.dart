@@ -148,7 +148,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
                     Icon(Icons.add_comment_outlined, size: 28, color: muted),
                     const SizedBox(height: 8),
                     Text('Choose a template', style: TextStyle(color: foreground, fontWeight: FontWeight.w600)),
-                  ]))))))
+                  ])))))
           else
             Align(alignment: Alignment.centerLeft, child: FractionallySizedBox(widthFactor: .94,
               child: Container(
