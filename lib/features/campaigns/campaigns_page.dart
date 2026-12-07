@@ -209,9 +209,9 @@ class _CampaignRow extends StatelessWidget {
     final metadata = [
       '${item.total} ${item.total == 1 ? 'recipient' : 'recipients'}',
       if (scheduled != null)
-        '${localizations.formatShortMonthDay(scheduled)}, ${TimeOfDay.fromDateTime(scheduled).format(context)}'
+        'Scheduled ${localizations.formatShortMonthDay(scheduled)}, ${TimeOfDay.fromDateTime(scheduled).format(context)}'
       else if (created != null)
-        localizations.formatShortMonthDay(created),
+        'Created ${localizations.formatShortMonthDay(created)}',
     ].join(' · ');
     final secondaryStyle = theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
@@ -244,7 +244,7 @@ class _CampaignRow extends StatelessWidget {
                             ),
                             child: Icon(
                               Icons.campaign_rounded,
-                              size: 11,
+                              size: 13,
                               color: colors.onPrimaryContainer,
                             ),
                           ),

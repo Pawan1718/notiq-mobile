@@ -210,10 +210,13 @@ final campaignTemplatesProvider = FutureProvider.autoDispose<List<Map<String, dy
 const campaignStatusFilters = <String, int?>{
   'All': null,
   'Draft': 1,
+  'Queued': 2,
   'Scheduled': 3,
   'Running': 4,
-  'Completed': 5,
-  'Failed': 7,
+  'Done': 5,
+  'Partial': 6,
+  'Has failures': 7,
+  'Cancelled': 8,
 };
 
 final filteredCampaignsProvider = FutureProvider.autoDispose.family<CampaignPage,
