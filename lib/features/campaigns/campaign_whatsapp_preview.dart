@@ -43,22 +43,43 @@ Map<String, String> _samples(Map<String, dynamic> component, String prefix, Stri
 String _substitute(String text, Map<String, String> samples) =>
     text.replaceAllMapped(_variablePattern, (match) => samples[match.group(1)] ?? match.group(0)!);
 
-/// Preview-only formatting; never modifies the message sent to the server.
-TextSpan _formatted(String text, TextStyle base) {
-  final marks = RegExp(r'(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)');
-  final spans = <TextSpan>[];
+/// Render personalization separately from literal text. Never alters payloads.
+TextSpan _formatted(String text, TextStyle base, Map<String, String> values, Color accent) {
+  List<InlineSpan> variableSpans(String input, {bool strike = false}) {
+    final spans = <InlineSpan>[];
+    var offset = 0;
+    for (final match in _variablePattern.allMatches(input)) {
+      if (match.start > offset) spans.add(TextSpan(text: input.substring(offset, match.start)));
+      spans.add(TextSpan(text: values[match.group(1)] ?? match.group(0)!,
+        style: TextStyle(color: accent,
+          decoration: strike ? TextDecoration.combine([TextDecoration.underline, TextDecoration.lineThrough]) : TextDecoration.underline,
+          decorationStyle: TextDecorationStyle.dotted, decorationColor: accent)));
+      offset = match.end;
+    }
+    if (offset < input.length) spans.add(TextSpan(text: input.substring(offset)));
+    return spans;
+  }
+  // Match complete variables first so underscores in parameter names aren't
+  // mistaken for italic delimiters.
+  final marks = RegExp(r'(\{\{\s*[^{}]+?\s*\}\}|\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)');
+  final spans = <InlineSpan>[];
   var offset = 0;
   for (final match in marks.allMatches(text)) {
-    if (match.start > offset) spans.add(TextSpan(text: text.substring(offset, match.start)));
+    if (match.start > offset) spans.addAll(variableSpans(text.substring(offset, match.start)));
     final token = match.group(0)!;
-    spans.add(TextSpan(text: token.substring(1, token.length - 1), style: switch (token[0]) {
-      '*' => const TextStyle(fontWeight: FontWeight.bold),
-      '_' => const TextStyle(fontStyle: FontStyle.italic),
-      _ => const TextStyle(decoration: TextDecoration.lineThrough),
-    }));
+    if (token.startsWith('{{')) {
+      spans.addAll(variableSpans(token));
+    } else {
+      spans.add(TextSpan(children: variableSpans(token.substring(1, token.length - 1), strike: token[0] == '~'),
+        style: switch (token[0]) {
+          '*' => const TextStyle(fontWeight: FontWeight.bold),
+          '_' => const TextStyle(fontStyle: FontStyle.italic),
+          _ => const TextStyle(decoration: TextDecoration.lineThrough),
+        }));
+    }
     offset = match.end;
   }
-  if (offset < text.length) spans.add(TextSpan(text: text.substring(offset)));
+  if (offset < text.length) spans.addAll(variableSpans(text.substring(offset)));
   return TextSpan(style: base, children: spans);
 }
 
@@ -76,7 +97,8 @@ Uri? _safeVideoUri(Object? value) {
 
 class CampaignWhatsAppPreview extends StatefulWidget {
   const CampaignWhatsAppPreview({super.key, required this.template, required this.bridge,
-    required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate, this.onChooseMedia, this.onRemoveMedia, this.embedded = false});
+    required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate, this.onChooseMedia, this.onRemoveMedia, this.loadAttributes, this.embedded = false});
+  final Future<List<Map<String, dynamic>>> Function()? loadAttributes;
   final VoidCallback? onChooseTemplate, onChooseMedia, onRemoveMedia;
   final bool embedded;
   final Map<String, dynamic>? template, bridge, attachment;
@@ -104,12 +126,19 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     final rawBody = _text(body['text']).isNotEmpty ? _text(body['text']) : _text(widget.bridge?['body']);
     final headerSamples = _samples(header, 'header', headerText);
     final bodySamples = _samples(body, 'body', rawBody);
-    final hasSamples = headerSamples.isNotEmpty || bodySamples.isNotEmpty;
+    final savedFallbacks = _savedFallbacks();
+    final bodyValues = <String, String>{...bodySamples};
+    for (final match in _variablePattern.allMatches(rawBody)) {
+      final key = match.group(1)!;
+      final fallback = savedFallbacks.entries.where((entry) => entry.key.toLowerCase() == key.toLowerCase() && entry.value.trim().isNotEmpty).firstOrNull;
+      if (fallback != null) bodyValues.putIfAbsent(key, () => fallback.value);
+    }
+    final hasSamples = headerSamples.isNotEmpty || bodyValues.isNotEmpty;
     final variables = <String>{..._variablePattern.allMatches(headerText).map((m) => m.group(1)!),
       ..._variablePattern.allMatches(rawBody).map((m) => m.group(1)!),
       ..._variablePattern.allMatches(_text(widget.bridge?['body'])).map((m) => m.group(1)!)};
     final displayHeader = showSamples ? _substitute(headerText, headerSamples) : headerText;
-    final displayBody = showSamples ? _substitute(rawBody, bodySamples) : rawBody;
+    final displayBody = showSamples ? _substitute(rawBody, bodyValues) : rawBody;
     final format = (_text(widget.bridge?['headerFormat']).isNotEmpty
         ? _text(widget.bridge?['headerFormat']) : _text(header['format'])).toUpperCase();
     final foreground = dark ? const Color(0xffe9edef) : const Color(0xff111b21);
@@ -171,10 +200,10 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
                   GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onChooseTemplate, child: Padding(padding: const EdgeInsets.all(12), child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start, children: [
                       if (format == 'TEXT' && displayHeader.isNotEmpty) ...[
-                        Text.rich(_formatted(displayHeader, TextStyle(color: foreground, fontSize: 14, fontWeight: FontWeight.w700))),
+                        Text.rich(_formatted(headerText, TextStyle(color: foreground, fontSize: 14, fontWeight: FontWeight.w700), showSamples ? headerSamples : const <String, String>{}, actionColor)),
                         const SizedBox(height: 6),
                       ],
-                      Text.rich(_formatted(displayBody, TextStyle(color: foreground, fontSize: 13, height: 1.4))),
+                      Text.rich(_formatted(rawBody, TextStyle(color: foreground, fontSize: 13, height: 1.4), showSamples ? bodyValues : const <String, String>{}, actionColor)),
                       if (footer.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Text(footer, style: TextStyle(color: muted, fontSize: 11)),
@@ -206,16 +235,25 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
       ),
       if (selected) ...[
         const SizedBox(height: 8),
-        if (['IMAGE','VIDEO','DOCUMENT'].contains(format))
-          _configRow(icon: Icons.attach_file_outlined, title: 'Media',
-            value: widget.attachment == null ? 'Required $format' : 'Attached',
-            onTap: widget.onChooseMedia),
+        _configRow(icon: Icons.attach_file_outlined, title: 'Attachment',
+          value: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
+              ? (widget.attachment == null ? 'Add media' : 'Attached') : 'Not in template',
+          onTap: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
+              ? widget.onChooseMedia : () => _missingComponent('Attachment',
+                  'Choose an approved image, video or document header template to attach media.')),
+        _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
+          value: variables.isEmpty ? 'Not in template' : '${variables.length}',
+          onTap: variables.isEmpty ? () => _missingComponent('Variables & fallback',
+            'Choose a template with personalization variables. Attributes and saved fallbacks are managed in Notiq.')
+              : () => _showVariables(variables, headerSamples, bodySamples, hasSamples)),
+        _configRow(icon: Icons.touch_app_outlined, title: 'Action buttons',
+          value: buttons.isEmpty ? 'Not in template' : '${buttons.length}',
+          onTap: buttons.isEmpty ? () => _missingComponent('Action buttons',
+            'Choose an approved template containing the desired action buttons.') : () => _showButtons(buttons)),
         if (variables.isNotEmpty)
-          _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
-            value: '${variables.length}', onTap: () => _showVariables(variables, headerSamples, bodySamples, hasSamples)),
-        if (buttons.isNotEmpty)
-          _configRow(icon: Icons.touch_app_outlined, title: 'Action buttons',
-            value: '${buttons.length}', onTap: () => _showButtons(buttons)),
+          Padding(padding: const EdgeInsets.only(top: 4),
+            child: Text('Dotted underline = variable · examples and saved fallbacks are preview only.',
+              style: theme.textTheme.bodySmall)),
         if (_variablePattern.hasMatch(displayBody) || _variablePattern.hasMatch(displayHeader))
           Padding(padding: const EdgeInsets.only(top: 4),
             child: Text('Unresolved placeholders remain visible.', style: theme.textTheme.bodySmall)),
@@ -263,6 +301,21 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     );
   }
 
+  Future<void> _missingComponent(String title, String explanation) async {
+    final change = await showModalBottomSheet<bool>(context: context, showDragHandle: true,
+      useSafeArea: true, builder: (ctx) => SafeArea(top: false,
+        child: Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(title, style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(explanation),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: widget.onChooseTemplate == null ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Choose template')),
+          ]))));
+    if (change == true && mounted) widget.onChooseTemplate?.call();
+  }
+
   Future<void> _showVariables(Set<String> variables, Map<String, String> headerSamples,
       Map<String, String> bodySamples, bool hasSamples) async {
     final fallbacks = _savedFallbacks();
@@ -275,6 +328,18 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
       Text('Current template parameters. Values and saved fallbacks are resolved by the server.',
         style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 10),
+      if (widget.loadAttributes != null)
+        FutureBuilder<List<Map<String, dynamic>>>(future: widget.loadAttributes!(), builder: (ctx, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
+          if (snapshot.hasError) return const Text('Attribute catalog unavailable. Saved template remains unchanged.');
+          final fields = (snapshot.data ?? const <Map<String, dynamic>>[]).where((field) => field['isActive'] == true && field['hasKeyConflict'] != true).toList();
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (final variable in variables) ...[
+              for (final field in fields.where((field) => _text(field['key']).toLowerCase() == variable.toLowerCase()))
+                Text('$variable · ${field['displayName'] ?? field['key']}', style: Theme.of(ctx).textTheme.bodySmall),
+            ],
+          ]);
+        }),
       for (final variable in variables) ...[
         Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
