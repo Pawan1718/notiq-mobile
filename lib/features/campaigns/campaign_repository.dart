@@ -21,6 +21,10 @@ class CampaignItem {
   int get id => number(raw['id']);
   String get name => (raw['name'] ?? 'Campaign').toString();
   String get status => (raw['status'] ?? 'Unknown').toString();
+  int get channel => campaignChannelNumber(raw['channel']);
+  bool get isDraft => flag(raw, 'isDraft') || status.toLowerCase() == 'draft';
+  DateTime? get scheduledAt => DateTime.tryParse('${raw['scheduledAtUtc']}');
+  DateTime? get createdAt => DateTime.tryParse('${raw['createdAt']}');
   int get total => number(raw['totalRecipients']);
   int get sent => number(raw['sentCount']);
   int get failed => number(raw['failedCount']);
@@ -203,8 +207,14 @@ final campaignTemplatesProvider = FutureProvider.autoDispose<List<Map<String, dy
   (ref) => ref.watch(campaignRepositoryProvider).lookup('/api/communication/templates'),
 );
 
-const campaignStatusFilters = <String, int?>{'All': null, 'Queued': 2,
-  'Scheduled': 3, 'Processing': 4, 'Completed': 5, 'Failed': 7, 'Drafts': 1};
+const campaignStatusFilters = <String, int?>{
+  'All': null,
+  'Draft': 1,
+  'Scheduled': 3,
+  'Running': 4,
+  'Completed': 5,
+  'Failed': 7,
+};
 
 final filteredCampaignsProvider = FutureProvider.autoDispose.family<CampaignPage,
     ({int page, String search, int? status, int? channel})>(

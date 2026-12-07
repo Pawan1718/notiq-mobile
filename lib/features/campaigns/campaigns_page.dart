@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/widgets/notiq_pagination.dart';
 import 'campaign_repository.dart';
 import 'campaign_draft_page.dart';
+import '../inbox/widgets/channel_badge.dart';
+
+const _campaignChannels = {0: 'All channels', 4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
 
 class CampaignsPage extends ConsumerStatefulWidget {
   const CampaignsPage({super.key});
@@ -17,6 +20,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
   final search = TextEditingController();
   String query = '';
   bool searchOpen = false;
+  bool _openingCampaign = false;
   String statusView = 'All';
   int? channelFilter;
   ({int page, String search, int? status, int? channel}) get filters => (page: page, search: query, status: campaignStatusFilters[statusView], channel: channelFilter);
@@ -39,12 +43,34 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
     if (mounted) refresh();
   }
 
+  void _closeSearch() => setState(() {
+    search.clear();
+    query = '';
+    page = 1;
+    searchOpen = false;
+  });
+
   Future<void> openCampaign(CampaignItem item) async {
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(builder: (_) => CampaignDetailPage(id: item.id)),
-    );
-    if (mounted) refresh();
+    if (_openingCampaign) return;
+    _openingCampaign = true;
+    try {
+      Widget destination = CampaignDetailPage(id: item.id);
+      if (item.isDraft && _campaignChannels.containsKey(item.channel) && item.channel != 0) {
+        try {
+          final detail = await ref.read(campaignRepositoryProvider).detail(item.id);
+          if (detail.canEditDraft) {
+            destination = CampaignDraftPage(id: item.id, existing: detail);
+          }
+        } catch (_) {
+          // Details can show its normal load and retry state.
+        }
+      }
+      if (!mounted) return;
+      await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => destination));
+      if (mounted) refresh();
+    } finally {
+      _openingCampaign = false;
+    }
   }
 
   @override
@@ -56,41 +82,17 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
         automaticallyImplyLeading: false,
         title: const Text('Campaigns'),
         actions: [
-          PopupMenuButton<String>(
-            tooltip: 'Campaign actions',
-            offset: const Offset(0, 8),
-            icon: const Icon(Icons.more_vert_rounded),
-            onSelected: (action) {
-              if (action == 'refresh') refresh();
-              if (action == 'create') createDraft();
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'create', child: Text('Create campaign')),
-              PopupMenuItem(value: 'refresh', child: Text('Refresh')),
-            ],
+          IconButton(
+            tooltip: searchOpen ? 'Close search' : 'Search campaigns',
+            icon: Icon(searchOpen ? Icons.close_rounded : Icons.search_rounded),
+            onPressed: searchOpen ? _closeSearch : () => setState(() => searchOpen = true),
+          ),
+          IconButton(
+            tooltip: 'Create campaign',
+            icon: const Icon(Icons.add_rounded),
+            onPressed: createDraft,
           ),
         ],
-      ),
-      floatingActionButton: Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!searchOpen) FloatingActionButton.small(
-              heroTag: 'campaign-search',
-              tooltip: 'Search campaigns',
-              onPressed: () => setState(() => searchOpen = true),
-              child: const Icon(Icons.search_rounded),
-            ),
-            const SizedBox(height: 10),
-            FloatingActionButton(
-              heroTag: 'campaign-create',
-              tooltip: 'Create campaign',
-              onPressed: createDraft,
-              child: const Icon(Icons.add_rounded),
-            ),
-          ],
-        ),
       ),
       body: SafeArea(
         top: false,
@@ -111,19 +113,40 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                   decoration: InputDecoration(
                     hintText: 'Search campaigns',
                     prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: IconButton(
-                      tooltip: 'Close search',
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => setState(() {
-                        search.clear();
-                        query = '';
-                        page = 1;
-                        searchOpen = false;
-                      }),
-                    ),
+
                   ),
                 ),
               ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  Text('All Campaigns', style: theme.textTheme.titleMedium),
+                  DropdownButtonHideUnderline(
+                    child: DropdownButton<int>(
+                      value: channelFilter ?? 0,
+                      borderRadius: BorderRadius.circular(12),
+                      icon: const Icon(Icons.expand_more_rounded, size: 18),
+                      items: [
+                        for (final channel in _campaignChannels.entries)
+                          DropdownMenuItem(value: channel.key, child: Text(channel.value)),
+                      ],
+                      onChanged: (value) {
+                        if (value == null || value == (channelFilter ?? 0)) return;
+                        setState(() {
+                          channelFilter = value == 0 ? null : value;
+                          page = 1;
+                        });
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
               child: SingleChildScrollView(
@@ -140,11 +163,6 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                 ]),
               ),
             ),
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: DropdownButton<int>(
-              isExpanded: true, value: channelFilter ?? 0,
-              items: const [DropdownMenuItem(value: 0, child: Text('All channels')), DropdownMenuItem(value: 2, child: Text('Email')), DropdownMenuItem(value: 3, child: Text('SMS')), DropdownMenuItem(value: 4, child: Text('WhatsApp'))],
-              onChanged: (v) => setState(() { channelFilter = v == 0 ? null : v; page = 1; }),
-            )),
             Expanded(
               child: result.when(
                 loading: () => const NotiqPageState.loading(),
@@ -158,7 +176,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                   },
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 110),
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
                     children: [
                       if (shown.isEmpty)
                         Padding(
@@ -208,7 +226,10 @@ class _CampaignCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final status = item.status;
+    final status = item.status.toLowerCase() == 'processing' ? 'Running' : item.status;
+    final scheduled = item.status.toLowerCase() == 'scheduled' ? item.scheduledAt : null;
+    final date = (scheduled ?? item.createdAt)?.toLocal();
+    final channelName = _campaignChannels[item.channel] ?? 'Unknown channel';
 
     final progress = item.total > 0
         ? (item.sent / item.total).clamp(0.0, 1.0) : 0.0;
@@ -234,8 +255,18 @@ class _CampaignCard extends StatelessWidget {
                     color: colors.primaryContainer,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Icon(Icons.campaign_outlined,
-                      color: colors.onPrimaryContainer),
+                  child: Center(
+                    child: item.channel == 4 ? const ChannelBadge(channel: 4, size: 24)
+                        : Icon(
+                            switch (item.channel) {
+                              2 => Icons.email_outlined,
+                              3 => Icons.sms_outlined,
+                              _ => Icons.campaign_outlined,
+                            },
+                            color: colors.onPrimaryContainer,
+                            size: 21,
+                          ),
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(child: Text(item.name,
@@ -245,7 +276,21 @@ class _CampaignCard extends StatelessWidget {
                 const Icon(Icons.chevron_right_rounded, size: 20),
               ]),
               const SizedBox(height: 12),
-              Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [NotiqStatusChip(label: status), Text('${item.total} recipients', style: theme.textTheme.bodySmall)]),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  NotiqStatusChip(label: status),
+                  Text(channelName, style: theme.textTheme.bodySmall),
+                  Text('${item.total} recipients', style: theme.textTheme.bodySmall),
+                  if (date != null)
+                    Text(
+                      '${scheduled != null ? 'Scheduled' : 'Created'} ${MaterialLocalizations.of(context).formatCompactDate(date)}',
+                      style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                ],
+              ),
               const SizedBox(height: 14),
               LinearProgressIndicator(
                 value: progress,
