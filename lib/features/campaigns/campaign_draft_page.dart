@@ -43,19 +43,19 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     try { return parseCampaignAudience(audience == 4 ? csvText : manual.text, csv: audience == 4, channel: channel); }
     on FormatException { return null; }
   }
-  void changeAudience(int value) => setState(() {
+  void changeAudience(int value) => _updateComposer(() {
     audience = value; reviewAudience = false; audiencePage = 1; importedConsentConfirmed = false;
     checked = null; checkedSignature = null; error = null;
   });
   Future<void> chooseAudienceCsv() async {
     if (saving || uploading || readingCsv) return;
-    setState(() { readingCsv = true; error = null; });
+    _updateComposer(() { readingCsv = true; error = null; });
     try {
       final picked = await FilePicker.platform.pickFiles(type: FileType.custom,
         allowedExtensions: ['csv'], withReadStream: true, withData: false);
       if (!mounted || picked == null || picked.files.isEmpty) return;
       final file = picked.files.single;
-      setState(() { csvText = ''; csvName = ''; importedConsentConfirmed = false; checked = null; checkedSignature = null; });
+      _updateComposer(() { csvText = ''; csvName = ''; importedConsentConfirmed = false; checked = null; checkedSignature = null; });
       if (file.size > 1024 * 1024 || file.readStream == null) {
         throw const FormatException('Choose a CSV file up to 1 MB.');
       }
@@ -67,11 +67,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final text = utf8.decode(bytes);
       final parsed = parseCampaignAudience(text, csv: true, channel: channel);
       if (!mounted) return;
-      setState(() { csvText = text; csvName = file.name; reviewAudience = false; });
-      if (parsed.overflow > 0) setState(() => error = 'CSV exceeds 10,000 rows. Split the file before sending.');
+      _updateComposer(() { csvText = text; csvName = file.name; reviewAudience = false; });
+      if (parsed.overflow > 0) _updateComposer(() => error = 'CSV exceeds 10,000 rows. Split the file before sending.');
     } catch (e) {
-      if (mounted) setState(() { csvText = ''; csvName = ''; error = '$e'; checked = null; checkedSignature = null; });
-    } finally { if (mounted) setState(() => readingCsv = false); }
+      if (mounted) _updateComposer(() { csvText = ''; csvName = ''; error = '$e'; checked = null; checkedSignature = null; });
+    } finally { if (mounted) _updateComposer(() => readingCsv = false); }
   }
   final zone = TextEditingController(text: '');
   final quietStart = TextEditingController(), quietEnd = TextEditingController(), lead = TextEditingController(text: '5');
@@ -92,7 +92,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   bool get customScheduleOptions => zone.text.trim().isNotEmpty || quietStart.text.trim().isNotEmpty ||
       quietEnd.text.trim().isNotEmpty || lead.text != '5' || !shiftQuiet;
   void resetScheduleOptions() {
-    setState(() {
+    _updateComposer(() {
       zone.clear(); quietStart.clear(); quietEnd.clear(); lead.text = '5'; shiftQuiet = true;
       invalidateSchedule();
     });
@@ -102,6 +102,27 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     useTemplate = false; uploadedAttachment = null;
     checked = null; checkedSignature = null;
   }
+  // New WhatsApp campaigns use the configured default sender, not a UI choice.
+  Map<String,dynamic>? get automaticSender {
+    final source = ref.read(campaignProvidersProvider);
+    if (source.isLoading || source.hasError) return null;
+    final options = (source.valueOrNull ?? []).where((entry) =>
+        number(entry['id']) > 0 && isCloudSender(entry)).toList();
+    final original = optional(provider);
+    if (original != null && !isNewCampaign) {
+      return options.where((entry) => number(entry['id']) == original).firstOrNull;
+    }
+    final defaults = options.where((entry) => entry['isDefaultSender'] == true).toList();
+    if (defaults.length == 1) return defaults.single;
+    if (defaults.isEmpty && options.length == 1) return options.single;
+    return null;
+  }
+  int? get effectiveSenderId => approvedOnly
+      ? (automaticSender == null ? null : number(automaticSender!['id']))
+      : optional(provider);
+  bool get currentMetaSelection => metaTemplate != null && metaBridge != null &&
+      effectiveSenderId != null && number(metaTemplate!['providerSettingId']) == effectiveSenderId;
+
   bool isCloudSender(Map<String,dynamic> entry) =>
     campaignChannelNumber(entry['channel']) == 4 &&
     ['4','whatsappcloud'].contains('${entry['providerType']}'.toLowerCase()) &&
@@ -173,7 +194,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   void _refreshComposer() {
-    if (mounted) setState(() {});
+    if (mounted) _updateComposer(() {});
   }
 
   @override
@@ -187,6 +208,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     provider.dispose();
     template.dispose(); manual.dispose(); zone.dispose(); quietStart.dispose(); quietEnd.dispose(); lead.dispose();
     testNumber.dispose();
+    _sheetRevision.dispose();
     super.dispose();
   }
 
@@ -207,8 +229,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     }
     final selected = approvedOnly ? metaBridge : useTemplate ? ref.read(campaignTemplatesProvider).valueOrNull?.where((t) => number(t['id']) == optional(template)).firstOrNull : null;
     if (approvedOnly) {
-      if (optional(provider) == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any((entry) => number(entry['id']) == optional(provider) && isCloudSender(entry))) throw StateError('Choose a configured WhatsApp sender.');
-      if (metaTemplate == null || metaBridge == null || optional(template) == null || number(metaTemplate!['providerSettingId']) != optional(provider) || metaBlocker(metaTemplate!).isNotEmpty) throw StateError('Choose an approved WhatsApp template for this sender.');
+      if (effectiveSenderId == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any((entry) => number(entry['id']) == effectiveSenderId && isCloudSender(entry))) throw StateError('Configure an active default WhatsApp sender in Settings.');
+      if (metaTemplate == null || metaBridge == null || optional(template) == null || number(metaTemplate!['providerSettingId']) != effectiveSenderId || metaBlocker(metaTemplate!).isNotEmpty) throw StateError('Choose an approved WhatsApp template for this sender.');
       if (preparingMeta || uploading) throw StateError('Wait for template preparation or media upload.');
       if (requiresHeaderMedia && uploadedAttachment == null) throw StateError('Upload the required template header media.');
     } else if (useTemplate && selected == null) { throw StateError('Choose an available template.'); }
@@ -235,7 +257,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     final recipients = parsed?.recipients ?? <Map<String,dynamic>>[];
     if (scheduleValidation != null) throw StateError(scheduleValidation!);
     return {'campaignName': name.text.trim(), 'channel': channel, 'audienceType': audience,
-      'providerSettingId': optional(provider), 'contactGroupId': audience == 3 ? optional(group) : null,
+      'providerSettingId': effectiveSenderId, 'contactGroupId': audience == 3 ? optional(group) : null,
       'templateId': approvedOnly || useTemplate ? optional(template) : null,
       'subject': approvedOnly ? '' : selected?['subject'] ?? subject.text.trim(), 'body': selected?['body'] ?? body.text.trim(),
       'recipients': recipients, 'hasAttachment': approvedOnly ? uploadedAttachment != null : selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
@@ -256,23 +278,24 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
   Future<void> sendTestMessage() async {
     if (composerBusy || !approvedOnly) return;
+    final senderAtStart = effectiveSenderId;
     final destination = testNumber.text.trim().replaceAll(RegExp(r'[\s().-]'), '');
     if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(destination)) {
-      setState(() => testFeedback = 'Enter a valid WhatsApp number with country code.');
+      _updateComposer(() => testFeedback = 'Enter a valid WhatsApp number with country code.');
       return;
     }
-    if (optional(provider) == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any(
-        (entry) => number(entry['id']) == optional(provider) && isCloudSender(entry)) ||
+    if (effectiveSenderId == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any(
+        (entry) => number(entry['id']) == effectiveSenderId && isCloudSender(entry)) ||
         metaTemplate == null || metaBridge == null || optional(template) == null ||
-        number(metaTemplate!['providerSettingId']) != optional(provider) || metaBlocker(metaTemplate!).isNotEmpty) {
-      setState(() => testFeedback = 'Choose an approved template and its configured WhatsApp sender.');
+        number(metaTemplate!['providerSettingId']) != effectiveSenderId || metaBlocker(metaTemplate!).isNotEmpty) {
+      _updateComposer(() => testFeedback = 'Choose an approved template and its configured WhatsApp sender.');
       return;
     }
     if (requiresHeaderMedia && uploadedAttachment == null) {
-      setState(() => testFeedback = 'Upload the required header media first.');
+      _updateComposer(() => testFeedback = 'Upload the required header media first.');
       return;
     }
-    setState(() { testSending = true; testFeedback = null; });
+    _updateComposer(() { testSending = true; testFeedback = null; });
     try {
       final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('Send one test message?'),
@@ -283,8 +306,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         ],
       ));
       if (accepted != true || !mounted) return;
+      if (effectiveSenderId != senderAtStart || !currentMetaSelection || metaBlocker(metaTemplate!).isNotEmpty) {
+        throw StateError('WhatsApp sender or template changed. Select a template again.');
+      }
       final result = await ref.read(campaignRepositoryProvider).queueTestMessage({
-        'channel': 4, 'providerSettingId': optional(provider), 'templateId': optional(template),
+        'channel': 4, 'providerSettingId': effectiveSenderId, 'templateId': optional(template),
         'recipientName': 'Campaign test', 'recipientAddress': destination,
         'subject': '', 'body': metaBridge!['body'] ?? '',
         'hasAttachment': uploadedAttachment != null,
@@ -294,36 +320,36 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         'whatsAppFlowId': null, 'whatsAppFlowCta': 'Open', 'whatsAppFlowAction': 'navigate',
         'whatsAppFlowScreen': '', 'whatsAppCommerce': null, 'tokens': <String,String>{},
       });
-      if (mounted) setState(() => testFeedback = 'Test queued for $destination. Log #${result['id'] ?? '—'}. Delivery is not yet confirmed.');
+      if (mounted) _updateComposer(() => testFeedback = 'Test queued for $destination. Log #${result['id'] ?? '—'}. Delivery is not yet confirmed.');
     } catch (e) {
-      if (mounted) setState(() => testFeedback = 'Test could not be confirmed: $e. Check message logs before retrying.');
+      if (mounted) _updateComposer(() => testFeedback = 'Test could not be confirmed: $e. Check message logs before retrying.');
     } finally {
-      if (mounted) setState(() => testSending = false);
+      if (mounted) _updateComposer(() => testSending = false);
     }
   }
 
 
   Future<void> previewSchedule() async {
     if (composerBusy || advanced == null) return;
-    if (scheduleValidation != null) { setState(() => error = scheduleValidation); return; }
+    if (scheduleValidation != null) { _updateComposer(() => error = scheduleValidation); return; }
     final value = advanced!;
-    setState(() { saving = true; error = null; scheduleResult = null; });
+    _updateComposer(() { saving = true; error = null; scheduleResult = null; });
     try {
       final result = await ref.read(campaignRepositoryProvider).schedulePreview(value);
-      if (mounted) setState(() { scheduleResult = result; scheduleSignature = jsonEncode(value); });
-    } catch (e) { if (mounted) setState(() => error = '$e'); }
-    finally { if (mounted) setState(() => saving = false); }
+      if (mounted) _updateComposer(() { scheduleResult = result; scheduleSignature = jsonEncode(value); });
+    } catch (e) { if (mounted) _updateComposer(() => error = '$e'); }
+    finally { if (mounted) _updateComposer(() => saving = false); }
   }
 
   Future<void> preflight() async {
     if (composerBusy) return;
-    setState(() { saving = true; error = null; checked = null; checkedSignature = null; });
+    _updateComposer(() { saving = true; error = null; checked = null; checkedSignature = null; });
     try {
       final value = request();
       final result = await ref.read(campaignRepositoryProvider).preflight(value);
-      if (mounted) setState(() { checked = result; checkedSignature = jsonEncode(value); });
-    } catch (e) { if (mounted) setState(() => error = '$e'); }
-    finally { if (mounted) setState(() => saving = false); }
+      if (mounted) _updateComposer(() { checked = result; checkedSignature = jsonEncode(value); });
+    } catch (e) { if (mounted) _updateComposer(() => error = '$e'); }
+    finally { if (mounted) _updateComposer(() => saving = false); }
   }
 
   String _audienceName() {
@@ -343,19 +369,19 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Future<void> save({bool launch = false}) async {
     if (composerBusy) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() { saving = true; error = null; });
+    _updateComposer(() { saving = true; error = null; });
     try {
       final value = request();
       final signature = jsonEncode(value);
       final repo = ref.read(campaignRepositoryProvider);
       if (launch) {
-        setState(() { checked = null; checkedSignature = null; });
+        _updateComposer(() { checked = null; checkedSignature = null; });
         final readiness = await repo.preflight(value);
         if (!mounted) return;
-        setState(() { checked = readiness; checkedSignature = signature; });
+        _updateComposer(() { checked = readiness; checkedSignature = signature; });
         if (readiness['readyToSend'] != true) {
           final blockers = (readiness['blockers'] as List? ?? []).map((v) => '$v').join('\n');
-          setState(() => error = blockers.isEmpty ? 'Campaign is not ready to send.' : blockers);
+          _updateComposer(() => error = blockers.isEmpty ? 'Campaign is not ready to send.' : blockers);
           return;
         }
         if (scheduledAt != null && DateTime.tryParse('${readiness['scheduledAtUtc'] ?? ''}') == null) {
@@ -389,7 +415,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         if (jsonEncode(request()) != signature) throw StateError('Campaign changed. Review and confirm again.');
         final latest = await repo.preflight(value);
         if (!mounted) return;
-        setState(() { checked = latest; checkedSignature = signature; });
+        _updateComposer(() { checked = latest; checkedSignature = signature; });
         if (latest['readyToSend'] != true ||
             latest['totalRecipients'] != readiness['totalRecipients'] ||
             latest['readyRecipients'] != readiness['readyRecipients'] ||
@@ -410,8 +436,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       }
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) setState(() { error = '$e'; });
-    } finally { if (mounted) setState(() => saving = false); }
+      if (mounted) _updateComposer(() { error = '$e'; });
+    } finally { if (mounted) _updateComposer(() => saving = false); }
   }
 
   Future<void> chooseSchedule() async {
@@ -435,7 +461,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     if (time == null || !mounted) return;
     // Wall-clock components belong to the chosen tenant zone, not the device zone.
     final selected = DateTime.utc(date.year, date.month, date.day, time.hour, time.minute);
-    setState(() { scheduledAt = selected; invalidateSchedule(); });
+    _updateComposer(() { scheduledAt = selected; invalidateSchedule(); });
   }
 
   Widget lookupField({
@@ -485,7 +511,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             )),
           ],
           onChanged: composerBusy ? null : (value) =>
-              setState(() { if (label == 'Provider' && approvedOnly && optional(provider) != value) clearMetaSelection(); controller.text = value?.toString() ?? ''; error = null; if (label == 'Contact group') { audiencePage = 1; checked = null; checkedSignature = null; } }),
+              _updateComposer(() { if (label == 'Provider' && approvedOnly && effectiveSenderId != value) clearMetaSelection(); controller.text = value?.toString() ?? ''; error = null; if (label == 'Contact group') { audiencePage = 1; checked = null; checkedSignature = null; } }),
         );
       },
     );
@@ -507,7 +533,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     final targetTemplate = optional(template);
     final extensions = approvedOnly ? switch (headerFormat) { 'IMAGE' => const ['jpg','jpeg','png'], 'VIDEO' => const ['mp4'], 'DOCUMENT' => const ['pdf','docx'], _ => const <String>[] } : targetChannel == 4 ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx'] : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx'];
     if (extensions.isEmpty) return;
-    setState(() { uploading = true; error = null; });
+    _updateComposer(() { uploading = true; error = null; });
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
@@ -519,13 +545,13 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final size = file.size;
       final ext = file.name.split('.').last.toLowerCase();
       if (!extensions.contains(ext)) throw const FormatException('File type does not match the template header.');
-      if (approvedOnly) setState(() { uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null; });
+      if (approvedOnly) _updateComposer(() { uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null; });
       final limit = targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24;
       if (size == 0 || size > limit * 1024 * 1024) {
-        setState(() => error = 'File must be between 1 byte and $limit MB.');
+        _updateComposer(() => error = 'File must be between 1 byte and $limit MB.');
         return;
       }
-      setState(() { uploading = true; error = null; });
+      _updateComposer(() { uploading = true; error = null; });
       final stream = file.readStream;
       if (stream == null) throw const FormatException('Cannot read selected file.');
       final buffer = BytesBuilder(copy: false);
@@ -541,68 +567,78 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
         channel: targetChannel, name: file.name, bytes: bytes,
       );
-      if (mounted && channel == targetChannel && (!approvedOnly || optional(template) == targetTemplate)) setState(() { uploadedAttachment = uploaded; previewImageBytes = approvedOnly && headerFormat == 'IMAGE' ? bytes : null; checked = null; checkedSignature = null; });
+      if (mounted && channel == targetChannel && (!approvedOnly || optional(template) == targetTemplate)) _updateComposer(() { uploadedAttachment = uploaded; previewImageBytes = approvedOnly && headerFormat == 'IMAGE' ? bytes : null; checked = null; checkedSignature = null; });
     } catch (e) {
-      if (mounted) setState(() => error = e is FormatException ? e.message : 'Upload failed. Please retry.');
+      if (mounted) _updateComposer(() => error = e is FormatException ? e.message : 'Upload failed. Please retry.');
     } finally {
-      if (mounted) setState(() => uploading = false);
+      if (mounted) _updateComposer(() => uploading = false);
     }
   }
 
   Future<void> _chooseApprovedTemplate() async {
-    final sender = optional(provider);
+    final sender = effectiveSenderId;
     if (sender == null || composerBusy) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final chosen = await showModalBottomSheet<Map<String,dynamic>>(
       context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true,
       builder: (_) => _ApprovedTemplatePicker(repository: ref.read(campaignRepositoryProvider), providerId: sender, blocker: metaBlocker),
     );
-    if (!mounted || chosen == null || optional(provider) != sender || composerBusy) return;
-    setState(() { clearMetaSelection(); preparingMeta = true; error = null; });
+    if (!mounted || chosen == null || effectiveSenderId != sender || composerBusy) return;
+    _updateComposer(() { clearMetaSelection(); preparingMeta = true; error = null; });
     try {
       final bridge = await ref.read(campaignRepositoryProvider).prepareMetaTemplate(number(chosen['id']));
-      if (!mounted || optional(provider) != sender) return;
+      if (!mounted || effectiveSenderId != sender) return;
       if (number(bridge['communicationTemplateId']) <= 0 || number(bridge['metaTemplateId']) != number(chosen['id'])) throw StateError('Template preparation did not return a valid mapping.');
-      setState(() { metaTemplate = chosen; metaBridge = bridge; template.text = '${bridge['communicationTemplateId']}'; useTemplate = true; });
+      _updateComposer(() { metaTemplate = chosen; metaBridge = bridge; template.text = '${bridge['communicationTemplateId']}'; useTemplate = true; });
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
-    } finally { if (mounted) setState(() => preparingMeta = false); }
+      if (mounted) _updateComposer(() => error = '$e');
+    } finally { if (mounted) _updateComposer(() => preparingMeta = false); }
   }
 
   Widget _approvedMessage(ThemeData theme) {
-    final selected = metaTemplate;
+    final selected = currentMetaSelection ? metaTemplate : null;
     final text = '${metaBridge?['body'] ?? ''}';
     final variables = RegExp(r'\{\{\s*([^{}]+?)\s*\}\}').allMatches(text).map((m) => m.group(1)!).toSet();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      OutlinedButton.icon(onPressed: composerBusy || optional(provider) == null ? null : _chooseApprovedTemplate,
-        icon: const Icon(Icons.article_outlined),
-        label: Text(selected == null ? 'Choose approved template' : 'Change template')),
-      if (optional(provider) == null) Text('Select a WhatsApp sender first.', style: theme.textTheme.bodySmall),
+      ListTile(contentPadding: EdgeInsets.zero, dense: true,
+        leading: const Icon(Icons.article_outlined, size: 21),
+        title: const Text('Template'),
+        subtitle: Text(selected == null ? 'Choose template' : '${selected['name']} · ${selected['language']}',
+          maxLines: 2, overflow: TextOverflow.ellipsis),
+        trailing: const Icon(Icons.chevron_right, size: 20),
+        onTap: composerBusy || effectiveSenderId == null ? null : _chooseApprovedTemplate),
+      if (effectiveSenderId == null && !ref.watch(campaignProvidersProvider).isLoading)
+        Text('Configure a default WhatsApp sender in Settings.', style: theme.textTheme.bodySmall),
+      if (metaTemplate != null && !currentMetaSelection)
+        Text('Sender changed. Choose a template again.', style: theme.textTheme.bodySmall),
       if (preparingMeta) const LinearProgressIndicator(),
-      if (selected != null) ...[
-        const SizedBox(height: 10),
-        Text('${selected['name']}', style: theme.textTheme.titleSmall),
-        Text('${selected['language']} · ${selected['category']}', style: theme.textTheme.bodySmall),
-        const SizedBox(height: 8),
-        // The separate recipient preview renders the approved template body.
-        if (variables.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text('Personalization', style: theme.textTheme.labelLarge),
-          Wrap(spacing: 6, runSpacing: 4, children: [for (final variable in variables) Chip(label: Text('{{$variable}}'))]),
-          Text('Saved template mappings resolve recipient values on the server. Edit mappings in Notiq Web.', style: theme.textTheme.bodySmall),
-        ],
-        if (requiresHeaderMedia) ...[
-          const SizedBox(height: 10),
-          Text('Required header · $headerFormat', style: theme.textTheme.labelLarge),
-          OutlinedButton.icon(onPressed: composerBusy ? null : _chooseAttachment, icon: const Icon(Icons.attach_file),
-            label: Text(uploadedAttachment == null ? 'Upload header media' : 'Replace header media')),
-          if (uploadedAttachment != null)
-            InputChip(label: Text('${uploadedAttachment!['attachmentName']}', overflow: TextOverflow.ellipsis),
-              onDeleted: composerBusy ? null : () => setState(() { uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null; })),
-          if (uploading) const LinearProgressIndicator(),
-        ],
+      if (selected != null && variables.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(left: 40, bottom: 4),
+          child: Text('${variables.length} personalization variable(s) · Managed by template',
+            style: theme.textTheme.bodySmall)),
+      if (selected != null && requiresHeaderMedia) ...[
+        ListTile(contentPadding: const EdgeInsets.only(left: 40), dense: true,
+          title: Text(uploadedAttachment == null ? 'Add required $headerFormat header' : '${uploadedAttachment!['attachmentName']}',
+            maxLines: 2, overflow: TextOverflow.ellipsis),
+          leading: const Icon(Icons.attach_file, size: 18),
+          onTap: composerBusy ? null : _chooseAttachment,
+          trailing: uploadedAttachment == null ? const Icon(Icons.add, size: 20) :
+            IconButton(tooltip: 'Remove header', onPressed: composerBusy ? null : () => _updateComposer(() {
+              uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
+            }), icon: const Icon(Icons.close, size: 18))),
+        if (uploading) const LinearProgressIndicator(),
       ],
     ]);
+  }
+
+
+  String get _compactAudienceLabel {
+    if (audience == 2) return 'All contacts';
+    if (audience == 1 || audience == 4) {
+      final count = importedAudience?.recipients.length ?? 0;
+      return count == 0 ? 'Import audience' : '$count imported contacts';
+    }
+    return _audienceName() == 'Contact group' ? 'Choose audience' : _audienceName();
   }
 
   void _chooseTemplate() {
@@ -647,7 +683,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                       trailing: number(item['id']) == optional(template)
                           ? const Icon(Icons.check_circle_outline) : null,
                       onTap: () {
-                        setState(() {
+                        _updateComposer(() {
                           template.text = number(item['id']).toString();
                           useTemplate = true;
                           error = null;
@@ -666,7 +702,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   void _removeTemplate() {
-    setState(() {
+    _updateComposer(() {
       template.clear();
       useTemplate = false;
       error = null;
@@ -804,7 +840,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         if (uploadedAttachment != null)
           Align(alignment: Alignment.centerLeft, child: InputChip(
             label: Text(uploadedAttachment!['attachmentName'].toString(), overflow: TextOverflow.ellipsis),
-            onDeleted: saving || uploading ? null : () => setState(() => uploadedAttachment = null))),
+            onDeleted: saving || uploading ? null : () => _updateComposer(() => uploadedAttachment = null))),
         if (uploading) const LinearProgressIndicator(),
       ],
     ]);
@@ -830,9 +866,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         Text(label, style: TextStyle(fontSize: 12, color: foreground)),
       ]));
 
-  List<Widget> _audienceSection(bool busy) {
+  List<Widget> _audienceSection(bool busy, {WidgetRef? sheetRef}) {
     final theme = Theme.of(context);
-    final groups = ref.watch(campaignGroupsProvider);
+    final groups = (sheetRef ?? ref).watch(campaignGroupsProvider);
     final selectedGroup = groups.valueOrNull?.where((g) => number(g['id']) == optional(group)).firstOrNull;
     final imported = importedAudience;
     final savedAudience = audience == 2 || (audience == 3 && selectedGroup != null);
@@ -859,7 +895,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         ]),
         const SizedBox(height: 8),
         if (audience == 1)
-          TextField(controller: manual, onChanged: (_) => setState(() {
+          TextField(controller: manual, onChanged: (_) => _updateComposer(() {
             importedConsentConfirmed = false;
             checked = null; checkedSignature = null; error = null;
           }), minLines: 3, maxLines: 6, decoration: const InputDecoration(
@@ -890,26 +926,26 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       ],
       if (savedAudience) ...[
         const SizedBox(height: 6),
-        TextButton.icon(onPressed: busy ? null : () => setState(() { reviewAudience = !reviewAudience; audiencePage = 1; }),
+        TextButton.icon(onPressed: busy ? null : () => _updateComposer(() { reviewAudience = !reviewAudience; audiencePage = 1; }),
           icon: Icon(reviewAudience ? Icons.expand_less : Icons.expand_more),
           label: Text(reviewAudience ? 'Hide contacts' : 'Review contacts')),
         if (reviewAudience)
-          _savedAudiencePreview(audience == 3 ? optional(group) : null, busy),
+          _savedAudiencePreview(audience == 3 ? optional(group) : null, busy, sheetRef: sheetRef),
       ],
       const SizedBox(height: 8),
       if (channel == 4 && (audience == 1 || audience == 4))
         CheckboxListTile(contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
           title: const Text('I confirm these recipients have opted in to WhatsApp messages.'),
-          value: importedConsentConfirmed, onChanged: busy ? null : (value) => setState(() {
+          value: importedConsentConfirmed, onChanged: busy ? null : (value) => _updateComposer(() {
             importedConsentConfirmed = value == true; checked = null; checkedSignature = null;
           })),
       Text('Only message contacts who have opted in. Final eligibility is checked by the server.', style: theme.textTheme.bodySmall),
     ];
   }
 
-  Widget _savedAudiencePreview(int? groupId, bool busy) {
+  Widget _savedAudiencePreview(int? groupId, bool busy, {WidgetRef? sheetRef}) {
     final filters = (page: audiencePage, search: '', groupId: groupId, tagId: null as int?, includeInactive: false);
-    return ref.watch(filteredContactsProvider(filters)).when(
+    return (sheetRef ?? ref).watch(filteredContactsProvider(filters)).when(
       loading: () => const LinearProgressIndicator(),
       error: (_, __) => TextButton(onPressed: busy ? null : () => ref.invalidate(filteredContactsProvider(filters)), child: const Text('Retry contacts')),
       data: (page) => Column(children: [
@@ -920,9 +956,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             subtitle: Text(contact.whatsapp.isNotEmpty ? contact.whatsapp : contact.mobile),
             trailing: channel == 4 ? Icon(contact.whatsappAvailable && contact.whatsappAllowed ? Icons.check_circle_outline : Icons.info_outline, size: 18) : null),
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          IconButton(tooltip: 'Previous contacts', onPressed: busy || audiencePage <= 1 ? null : () => setState(() => audiencePage--), icon: const Icon(Icons.chevron_left)),
+          IconButton(tooltip: 'Previous contacts', onPressed: busy || audiencePage <= 1 ? null : () => _updateComposer(() => audiencePage--), icon: const Icon(Icons.chevron_left)),
           Text('Page $audiencePage / ${page.totalPages < 1 ? 1 : page.totalPages}'),
-          IconButton(tooltip: 'Next contacts', onPressed: busy || audiencePage >= page.totalPages ? null : () => setState(() => audiencePage++), icon: const Icon(Icons.chevron_right)),
+          IconButton(tooltip: 'Next contacts', onPressed: busy || audiencePage >= page.totalPages ? null : () => _updateComposer(() => audiencePage++), icon: const Icon(Icons.chevron_right)),
         ]),
       ]),
     );
@@ -946,67 +982,19 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    ref.watch(campaignTemplatesProvider);
-    final tenantZone = ref.watch(campaignTimeZoneProvider);
+  final _sheetRevision = ValueNotifier<int>(0);
+  void _updateComposer(VoidCallback change) {
+    if (!mounted) return;
+    setState(change);
+    _sheetRevision.value++;
+  }
+
+  List<Widget> _scheduleControls(bool busy, AsyncValue<String> tenantZone) {
     final theme = Theme.of(context);
-    final busy = composerBusy;
-    bool currentPreflight = false;
-    if (checked != null) {
-      try { currentPreflight = checkedSignature == jsonEncode(request()); } catch (_) {}
-    }
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final colors = theme.colorScheme;
-    return Scaffold(
-      resizeToAvoidBottomInset: true,
-      appBar: AppBar(title: Text(widget.id == null ? 'Create campaign' : 'Edit campaign draft')),
-      body: SafeArea(top: false, bottom: false, child: AbsorbPointer(
-        absorbing: busy,
-        child: ListView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-          children: [
-            _section('Campaign details', [
-              TextField(controller: name, onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(labelText: 'Campaign name')),
-              const SizedBox(height: 12),
-              if (!isNewCampaign) ...[
-                DropdownButtonFormField<int>(
-                  initialValue: channel,
-                  decoration: const InputDecoration(labelText: 'Channel'),
-                  items: const [
-                    DropdownMenuItem(value: 2, child: Text('Email')),
-                    DropdownMenuItem(value: 3, child: Text('SMS')),
-                    DropdownMenuItem(value: 4, child: Text('WhatsApp')),
-                  ],
-                  onChanged: widget.id != null || busy ? null : (value) => setState(() {
-                    channel = value ?? 4; importedConsentConfirmed = false; provider.clear(); clearMetaSelection();
-                    useTemplate = false; uploadedAttachment = null; error = null;
-                  }),
-                ),
-                const SizedBox(height: 12),
-              ],
-              lookupField(label: 'Provider', controller: provider,
-                source: ref.watch(campaignProvidersProvider), requiredValue: approvedOnly),
-            ]),
-            const Divider(height: 20),
-            _section('Audience', _audienceSection(busy)),
-            const SizedBox(height: 12),
-            _section('Message', [_messageSection(theme)]),
-            if (approvedOnly) ...[
-              const SizedBox(height: 12),
-              _section('WhatsApp preview', [CampaignWhatsAppPreview(
-                key: ValueKey(metaTemplate?['id']), template: metaTemplate, bridge: metaBridge,
-                attachment: uploadedAttachment, imageBytes: previewImageBytes,
-                senderName: '${(ref.watch(campaignProvidersProvider).valueOrNull ?? []).where((entry) => number(entry['id']) == optional(provider)).firstOrNull?['displayName'] ?? ''}',
-              )]),
-            ],
-            const SizedBox(height: 12),
-            _section('Sending', [
+    return [
               Wrap(spacing: 8, runSpacing: 8, children: [
                 ChoiceChip(label: const Text('Send now'), selected: scheduledAt == null,
-                   onSelected: busy ? null : (selected) { if (selected) setState(() { scheduledAt = null; invalidateSchedule(); }); }),
+                   onSelected: busy ? null : (selected) { if (selected) _updateComposer(() { scheduledAt = null; invalidateSchedule(); }); }),
                 ChoiceChip(label: const Text('Schedule'), selected: scheduledAt != null,
                   onSelected: busy ? null : (selected) { if (selected) chooseSchedule(); }),
               ]),
@@ -1028,20 +1016,294 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 if (scheduleResult != null && scheduleSignature == jsonEncode(advanced))
                   Text('Effective schedule: ${scheduleResult!['resolvedLocalAt']} · ${scheduleResult!['timeZoneId']}\nUTC: ${scheduleResult!['resolvedScheduledAtUtc']}${scheduleResult!['adjustedForQuietHours'] == true ? '\nAdjusted for quiet hours' : ''}'),
               ],
+    ];
+  }
+
+  Future<void> _openComposerSheet(String title, List<Widget> Function(WidgetRef) content) async {
+    if (composerBusy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showModalBottomSheet<void>(
+      context: context, isScrollControlled: true, useSafeArea: true,
+      enableDrag: false, isDismissible: false, showDragHandle: false,
+      builder: (ctx) => Consumer(builder: (ctx, sheetRef, _) =>
+        ValueListenableBuilder<int>(valueListenable: _sheetRevision, builder: (ctx, _, __) {
+          final busy = composerBusy;
+          final colors = Theme.of(ctx).colorScheme;
+          return PopScope(canPop: !busy, child: AnimatedPadding(
+            duration: const Duration(milliseconds: 120),
+            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+            child: SafeArea(top: false, child: LayoutBuilder(builder: (ctx, constraints) =>
+              ConstrainedBox(constraints: BoxConstraints(maxHeight: constraints.maxHeight * .94),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(padding: const EdgeInsets.fromLTRB(16, 8, 8, 2), child: Row(children: [
+                    Expanded(child: Text(title, style: Theme.of(ctx).textTheme.titleMedium)),
+                    TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('Done')),
+                  ])),
+                  if (busy) const LinearProgressIndicator(),
+                  Flexible(child: SingleChildScrollView(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      AbsorbPointer(absorbing: busy, child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch, children: content(sheetRef))),
+                      if (error != null) Padding(padding: const EdgeInsets.only(top: 8),
+                        child: Text(error!, style: TextStyle(color: colors.error))),
+                    ]),
+                  )),
+                ]),
+              ),
+            )),
+          ));
+        })),
+    );
+  }
+
+  Future<void> _openAudience() => _openComposerSheet('Audience',
+    (sheetRef) => _audienceSection(composerBusy, sheetRef: sheetRef));
+
+  Future<void> _openSchedule() => _openComposerSheet('Schedule',
+    (sheetRef) => _scheduleControls(composerBusy, sheetRef.watch(campaignTimeZoneProvider)));
+
+  Future<void> _openTest() => _openComposerSheet('Send test message', (_) {
+    final theme = Theme.of(context);
+    final busy = composerBusy;
+    return [
+                    Align(alignment: Alignment.centerLeft, child: Text('Send test message', style: theme.textTheme.titleSmall)),
+                    const SizedBox(height: 6),
+                    Text('Send only to a number you control or have permission to message.', style: theme.textTheme.bodySmall),
+                    const SizedBox(height: 8),
+                    TextField(controller: testNumber, keyboardType: TextInputType.phone,
+                      enabled: !busy, onChanged: (_) => _updateComposer(() => testFeedback = null),
+                      decoration: const InputDecoration(labelText: 'Test WhatsApp number', hintText: '+919876543210')),
+                    const SizedBox(height: 8),
+                    SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                      onPressed: busy ? null : sendTestMessage,
+                      icon: testSending ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_outlined, size: 18),
+                      label: Text(testSending ? 'Sending test…' : 'Send test'))),
+                    if (testFeedback != null) Align(alignment: Alignment.centerLeft,
+                      child: Text(testFeedback!, style: theme.textTheme.bodySmall)),
+    ];
+  });
+
+  Future<void> _openAdvanced() => _openComposerSheet('Advanced options', (sheetRef) {
+    sheetRef.watch(campaignTimeZoneProvider);
+    final theme = Theme.of(context);
+    final busy = composerBusy;
+    return [
+                  Row(children: [
+                    Expanded(child: Text('Advanced scheduling', style: theme.textTheme.titleSmall)),
+                    if (scheduledAt != null && !preservedSchedule && customScheduleOptions)
+                      TextButton(onPressed: busy ? null : resetScheduleOptions, child: const Text('Reset defaults')),
+                  ]),
+                  if (scheduledAt == null)
+                    Text('Available when Schedule is selected. These settings do not affect Send Now.', style: theme.textTheme.bodySmall)
+                  else if (preservedSchedule)
+                    Text('Existing schedule is preserved. Choose a new date to change scheduling options.', style: theme.textTheme.bodySmall)
+                  else ...[
+                    const SizedBox(height: 8),
+                    TextField(controller: zone, onChanged: (_) => _updateComposer(invalidateSchedule),
+                      decoration: const InputDecoration(labelText: 'Time zone override (optional)', hintText: 'Asia/Kolkata')),
+                    const SizedBox(height: 8),
+                    Text('Quiet hours use $effectiveZone. Leave both fields blank to disable quiet hours.', style: theme.textTheme.bodySmall),
+                    const SizedBox(height: 8),
+                    TextField(controller: quietStart, onChanged: (_) => _updateComposer(invalidateSchedule),
+                      decoration: const InputDecoration(labelText: 'Quiet hours start (HH:mm)')),
+                    const SizedBox(height: 8),
+                    TextField(controller: quietEnd, onChanged: (_) => _updateComposer(invalidateSchedule),
+                      decoration: const InputDecoration(labelText: 'Quiet hours end (HH:mm)')),
+                    SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Shift outside quiet hours'),
+                      value: shiftQuiet, onChanged: busy || quietStart.text.trim().isEmpty || quietEnd.text.trim().isEmpty
+                        ? null : (v) => _updateComposer(() { shiftQuiet = v; invalidateSchedule(); })),
+                    TextField(controller: lead, onChanged: (_) => _updateComposer(invalidateSchedule),
+                      keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Minimum lead minutes')),
+                    const SizedBox(height: 8),
+                    if (scheduleValidation != null) Text(scheduleValidation!, style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
+                    Text('Open Schedule to check the effective send time.', style: theme.textTheme.bodySmall),
+                  ],
+      if (scheduledAt != null && !preservedSchedule)
+        OutlinedButton(onPressed: busy ? null : previewSchedule, child: const Text('Check schedule')),
+    ];
+  });
+
+  void _composerMenu(String action) {
+    if (composerBusy) return;
+    switch (action) {
+      case 'draft': save(); break;
+      case 'test': _openTest(); break;
+      case 'advanced': _openAdvanced(); break;
+      case 'eligibility': preflight(); break;
+    }
+  }
+
+  Widget _chatComposer(ThemeData theme, AsyncValue<List<Map<String,dynamic>>> senders, bool currentPreflight) {
+    final colors = theme.colorScheme;
+    final busy = composerBusy;
+    final dark = theme.brightness == Brightness.dark;
+    final chatBackground = dark ? const Color(0xff0b141a) : const Color(0xffece5dd);
+    final canChoose = !busy && effectiveSenderId != null;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      appBar: AppBar(
+        title: const Text('New campaign'),
+        actions: [
+          PopupMenuButton<String>(enabled: !busy, tooltip: 'Campaign options',
+            onSelected: _composerMenu, itemBuilder: (_) => const [
+              PopupMenuItem(value: 'draft', child: Text('Save draft')),
+              PopupMenuItem(value: 'test', child: Text('Send test message')),
+              PopupMenuItem(value: 'advanced', child: Text('Advanced options')),
+              PopupMenuItem(value: 'eligibility', child: Text('Check eligibility')),
             ]),
-            const SizedBox(height: 12),
+        ],
+      ),
+      body: SafeArea(top: false, bottom: false, child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child:
+            TextField(controller: name, enabled: !busy,
+              onChanged: (_) => _updateComposer(() { checked = null; checkedSignature = null; }),
+              decoration: const InputDecoration(isDense: true, hintText: 'Campaign name',
+                suffixIcon: Icon(Icons.edit_outlined, size: 18), filled: false,
+                border: InputBorder.none, enabledBorder: InputBorder.none,
+                contentPadding: EdgeInsets.symmetric(vertical: 8)))),
+          const Divider(height: 1),
+          ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 16), dense: true,
+            leading: Text('To:', style: theme.textTheme.bodyMedium),
+            title: Text(_compactAudienceLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
+            trailing: const Icon(Icons.add_circle_outline, size: 22),
+            onTap: busy ? null : _openAudience),
+          const Divider(height: 1),
+          Expanded(child: ColoredBox(color: chatBackground, child: AbsorbPointer(
+            absorbing: busy,
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              children: [
+                if (senders.isLoading || preparingMeta || uploading) const LinearProgressIndicator(),
+                if (senders.hasError) Row(children: [
+                  Expanded(child: Text('Could not load WhatsApp configuration.',
+                    style: TextStyle(color: dark ? Colors.white70 : const Color(0xff334155)))),
+                  TextButton(onPressed: () => ref.invalidate(campaignProvidersProvider), child: const Text('Retry')),
+                ]) else if (!senders.isLoading && effectiveSenderId == null)
+                  Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(
+                    'Configure an active default WhatsApp sender in Settings.',
+                    style: TextStyle(color: dark ? Colors.white70 : const Color(0xff334155)))),
+                if (metaTemplate != null && !currentMetaSelection)
+                  const Text('Sender changed. Choose a template again.'),
+                CampaignWhatsAppPreview(
+                  key: ValueKey(currentMetaSelection ? metaTemplate?['id'] : null),
+                  template: currentMetaSelection ? metaTemplate : null,
+                  bridge: currentMetaSelection ? metaBridge : null,
+                  attachment: currentMetaSelection ? uploadedAttachment : null,
+                  imageBytes: currentMetaSelection ? previewImageBytes : null,
+                  senderName: '${automaticSender?['senderName'] ?? ''}', embedded: true,
+                  onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
+                  onChooseMedia: canChoose && currentMetaSelection && requiresHeaderMedia ? _chooseAttachment : null,
+                  onRemoveMedia: canChoose && currentMetaSelection && requiresHeaderMedia ? () => _updateComposer(() {
+                    uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
+                  }) : null,
+                ),
+                if (currentPreflight) ...[
+                  const SizedBox(height: 12),
+                  Text('${checked!['readyRecipients']} eligible · ${checked!['blockedRecipients']} excluded',
+                    style: TextStyle(color: dark ? Colors.white70 : const Color(0xff334155))),
+                  for (final blocker in (checked!['blockers'] as List? ?? []))
+                    Text('$blocker', style: TextStyle(color: dark ? const Color(0xffffb4ab) : const Color(0xff9f1239))),
+                ],
+                if (error != null) Padding(padding: const EdgeInsets.only(top: 8),
+                  child: Text(error!, style: TextStyle(color: dark ? const Color(0xffffb4ab) : const Color(0xff9f1239)))),
+              ],
+            ),
+          ))),
+        ],
+      )),
+      bottomNavigationBar: keyboardOpen ? null : Material(color: colors.surface,
+        child: SafeArea(top: false, child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (busy) const LinearProgressIndicator(),
+            Row(children: [
+              Expanded(child: TextButton.icon(
+                onPressed: canChoose ? _chooseApprovedTemplate : null,
+                icon: const Icon(Icons.article_outlined, size: 20),
+                label: const Text('Template'))),
+              Expanded(child: TextButton.icon(
+                onPressed: busy ? null : _openSchedule,
+                icon: const Icon(Icons.schedule_outlined, size: 20),
+                label: Text(scheduledAt == null ? 'Send now' : DateFormat('dd MMM, HH:mm').format(scheduledAt!),
+                  maxLines: 1, overflow: TextOverflow.ellipsis))),
+            ]),
+            FilledButton.icon(onPressed: busy ? null : () => save(launch: true),
+              icon: const Icon(Icons.send_rounded, size: 18),
+              label: Text(scheduledAt == null ? 'Send campaign' : 'Schedule campaign')),
+          ]),
+        )),
+      ),
+    );
+  }
+
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(campaignTemplatesProvider);
+    final tenantZone = ref.watch(campaignTimeZoneProvider);
+    final senders = ref.watch(campaignProvidersProvider);
+    final theme = Theme.of(context);
+    final busy = composerBusy;
+    bool currentPreflight = false;
+    if (checked != null) {
+      try { currentPreflight = checkedSignature == jsonEncode(request()); } catch (_) {}
+    }
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final colors = theme.colorScheme;
+    if (approvedOnly) {
+      ref.watch(campaignGroupsProvider);
+      return _chatComposer(theme, senders, currentPreflight);
+    }
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      appBar: AppBar(title: Text(widget.id == null ? 'Create campaign' : 'Edit campaign draft')),
+      body: SafeArea(top: false, bottom: false, child: AbsorbPointer(
+        absorbing: busy,
+        child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+          children: [
+            _section('Campaign details', [
+              TextField(controller: name, onChanged: (_) => _updateComposer(() {}),
+                decoration: const InputDecoration(labelText: 'Campaign name')),
+              const SizedBox(height: 8),
+              if (!isNewCampaign) ...[
+                DropdownButtonFormField<int>(
+                  initialValue: channel,
+                  decoration: const InputDecoration(labelText: 'Channel'),
+                  items: const [
+                    DropdownMenuItem(value: 2, child: Text('Email')),
+                    DropdownMenuItem(value: 3, child: Text('SMS')),
+                    DropdownMenuItem(value: 4, child: Text('WhatsApp')),
+                  ],
+                  onChanged: widget.id != null || busy ? null : (value) => _updateComposer(() {
+                    channel = value ?? 4; importedConsentConfirmed = false; provider.clear(); clearMetaSelection();
+                    useTemplate = false; uploadedAttachment = null; error = null;
+                  }),
+                ),
+                const SizedBox(height: 12),
+              ],
+              lookupField(label: 'Provider', controller: provider, source: senders),
+            ]),
+            _section('Audience', _audienceSection(busy)),
+            _section('Message', [_messageSection(theme)]),
+            _section('Schedule', _scheduleControls(busy, tenantZone)),
+            const Divider(height: 1),
             Theme(
               data: theme.copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 shape: const Border(),
                 collapsedShape: const Border(),
+                leading: const Icon(Icons.tune_rounded, size: 21),
                 title: const Text('More options'),
-                subtitle: Text(
-                  scheduledAt != null && !preservedSchedule && customScheduleOptions
-                    ? 'Custom scheduling settings'
-                    : approvedOnly ? 'Test message · Advanced scheduling' : 'Advanced scheduling',
-                  style: theme.textTheme.bodySmall),
+                subtitle: scheduledAt != null && !preservedSchedule && customScheduleOptions
+                    ? Text('Custom scheduling settings', style: theme.textTheme.bodySmall) : null,
                 initiallyExpanded: false,
                 childrenPadding: const EdgeInsets.fromLTRB(0, 4, 0, 10),
                 children: [
@@ -1051,7 +1313,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     Text('Send only to a number you control or have permission to message.', style: theme.textTheme.bodySmall),
                     const SizedBox(height: 8),
                     TextField(controller: testNumber, keyboardType: TextInputType.phone,
-                      enabled: !busy, onChanged: (_) => setState(() => testFeedback = null),
+                      enabled: !busy, onChanged: (_) => _updateComposer(() => testFeedback = null),
                       decoration: const InputDecoration(labelText: 'Test WhatsApp number', hintText: '+919876543210')),
                     const SizedBox(height: 8),
                     SizedBox(width: double.infinity, child: OutlinedButton.icon(
@@ -1061,6 +1323,10 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     if (testFeedback != null) Align(alignment: Alignment.centerLeft,
                       child: Text(testFeedback!, style: theme.textTheme.bodySmall)),
                     const Divider(height: 24),
+                  ],
+                  if (approvedOnly) ...[
+                    SizedBox(width: double.infinity, child: OutlinedButton(onPressed: busy ? null : preflight, child: const Text('Check recipient eligibility'))),
+                    const SizedBox(height: 8),
                   ],
                   Row(children: [
                     Expanded(child: Text('Advanced scheduling', style: theme.textTheme.titleSmall)),
@@ -1073,20 +1339,20 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     Text('Existing schedule is preserved. Choose a new date to change scheduling options.', style: theme.textTheme.bodySmall)
                   else ...[
                     const SizedBox(height: 8),
-                    TextField(controller: zone, onChanged: (_) => setState(invalidateSchedule),
+                    TextField(controller: zone, onChanged: (_) => _updateComposer(invalidateSchedule),
                       decoration: const InputDecoration(labelText: 'Time zone override (optional)', hintText: 'Asia/Kolkata')),
                     const SizedBox(height: 8),
                     Text('Quiet hours use $effectiveZone. Leave both fields blank to disable quiet hours.', style: theme.textTheme.bodySmall),
                     const SizedBox(height: 8),
-                    TextField(controller: quietStart, onChanged: (_) => setState(invalidateSchedule),
+                    TextField(controller: quietStart, onChanged: (_) => _updateComposer(invalidateSchedule),
                       decoration: const InputDecoration(labelText: 'Quiet hours start (HH:mm)')),
                     const SizedBox(height: 8),
-                    TextField(controller: quietEnd, onChanged: (_) => setState(invalidateSchedule),
+                    TextField(controller: quietEnd, onChanged: (_) => _updateComposer(invalidateSchedule),
                       decoration: const InputDecoration(labelText: 'Quiet hours end (HH:mm)')),
                     SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Shift outside quiet hours'),
                       value: shiftQuiet, onChanged: busy || quietStart.text.trim().isEmpty || quietEnd.text.trim().isEmpty
-                        ? null : (v) => setState(() { shiftQuiet = v; invalidateSchedule(); })),
-                    TextField(controller: lead, onChanged: (_) => setState(invalidateSchedule),
+                        ? null : (v) => _updateComposer(() { shiftQuiet = v; invalidateSchedule(); })),
+                    TextField(controller: lead, onChanged: (_) => _updateComposer(invalidateSchedule),
                       keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Minimum lead minutes')),
                     const SizedBox(height: 8),
                     if (scheduleValidation != null) Text(scheduleValidation!, style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
@@ -1096,9 +1362,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
               ),
             ),
             const SizedBox(height: 12),
-            _section('Review', [
-              _summaryRow('Audience', audience == 2 ? 'All contacts' : audience == 1 ? 'Pasted numbers' : audience == 4 ? csvName : 'Contact group'),
-              _summaryRow('Message', approvedOnly ? '${metaTemplate?['name'] ?? 'Not selected'}' : useTemplate ? 'Template' : 'Custom message'),
+            if (checked != null || !approvedOnly) _section('Eligibility', [
               OutlinedButton(onPressed: busy ? null : preflight, child: const Text('Check recipient eligibility')),
                if (currentPreflight) ...[
                  const SizedBox(height: 8),
@@ -1115,7 +1379,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
               ] else if (checked != null)
                 Text('Campaign changed. Check eligibility again.', style: theme.textTheme.bodySmall),
               const SizedBox(height: 8),
-              Text('Saving a draft does not send messages.', style: theme.textTheme.bodySmall),
+              Text('Eligibility is rechecked before sending.', style: theme.textTheme.bodySmall),
             ]),
             if (error != null) ...[
               const SizedBox(height: 12),
