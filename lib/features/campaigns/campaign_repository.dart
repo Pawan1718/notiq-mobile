@@ -182,6 +182,9 @@ class CampaignRepository {
     if (result.data == null) throw const FormatException('Campaign response missing');
     return result.data!;
   }
+  /// Queues one test message, never a bulk campaign or draft.
+  Future<Map<String,dynamic>> queueTestMessage(Map<String,dynamic> payload) =>
+      request('/api/communication/queue', payload);
   Future<Map<String,dynamic>> preflight(Map<String,dynamic> payload) => request('$campaignBase/preflight', payload);
   Future<Map<String,dynamic>> schedulePreview(Map<String,dynamic> payload) => request('$campaignBase/schedule/preview', payload);
   Future<Map<String,dynamic>> launch(Map<String,dynamic> payload) => request(campaignBase, payload);
