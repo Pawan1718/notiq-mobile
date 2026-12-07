@@ -89,6 +89,21 @@ class CampaignRepository {
     return result.data ?? const [];
   }
 
+  Future<Map<String, dynamic>> approvedMetaTemplates(int providerId, {int page = 1, String search = ''}) async {
+    final query = Uri(queryParameters: {
+      'providerSettingId': '$providerId', 'status': 'APPROVED',
+      'pageNumber': '$page', 'pageSize': '30',
+      if (search.trim().isNotEmpty) 'search': search.trim(),
+    }).query;
+    final result = await _api.get<Map<String, dynamic>>(
+      '/api/communication/whatsapp/meta-templates?$query', objectMap);
+    if (result.data == null) throw const FormatException('Approved templates missing');
+    return result.data!;
+  }
+
+  Future<Map<String, dynamic>> prepareMetaTemplate(int id) =>
+      request('/api/communication/whatsapp/meta-templates/$id/prepare-send', {});
+
   Future<CampaignPage> list({int page = 1, String search = '', int? status, int? channel}) async {
     final query = Uri(queryParameters: {
       'pageNumber': '$page',
