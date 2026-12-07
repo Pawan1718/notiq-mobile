@@ -105,6 +105,9 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     final headerSamples = _samples(header, 'header', headerText);
     final bodySamples = _samples(body, 'body', rawBody);
     final hasSamples = headerSamples.isNotEmpty || bodySamples.isNotEmpty;
+    final variables = <String>{..._variablePattern.allMatches(headerText).map((m) => m.group(1)!),
+      ..._variablePattern.allMatches(rawBody).map((m) => m.group(1)!),
+      ..._variablePattern.allMatches(_text(widget.bridge?['body'])).map((m) => m.group(1)!)};
     final displayHeader = showSamples ? _substitute(headerText, headerSamples) : headerText;
     final displayBody = showSamples ? _substitute(rawBody, bodySamples) : rawBody;
     final format = (_text(widget.bridge?['headerFormat']).isNotEmpty
@@ -202,19 +205,126 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
         ]),
       ),
       if (selected) ...[
-        if (hasSamples) Align(alignment: Alignment.centerRight, child: TextButton(
-          onPressed: () => setState(() => showSamples = !showSamples),
-          child: Text(showSamples ? 'Show variables' : 'Show samples'))),
-        const SizedBox(height: 4),
-        Text(showSamples && hasSamples
-          ? 'Saved template examples only. Actual recipient values are resolved by the server.'
-          : 'Original template text. Actual recipient values are resolved by the server.',
-          style: theme.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        if (['IMAGE','VIDEO','DOCUMENT'].contains(format))
+          _configRow(icon: Icons.attach_file_outlined, title: 'Media',
+            value: widget.attachment == null ? 'Required $format' : 'Attached',
+            onTap: widget.onChooseMedia),
+        if (variables.isNotEmpty)
+          _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
+            value: '${variables.length}', onTap: () => _showVariables(variables, headerSamples, bodySamples, hasSamples)),
+        if (buttons.isNotEmpty)
+          _configRow(icon: Icons.touch_app_outlined, title: 'Action buttons',
+            value: '${buttons.length}', onTap: () => _showButtons(buttons)),
         if (_variablePattern.hasMatch(displayBody) || _variablePattern.hasMatch(displayHeader))
-          Text('Unresolved placeholders remain visible.', style: theme.textTheme.bodySmall),
+          Padding(padding: const EdgeInsets.only(top: 4),
+            child: Text('Unresolved placeholders remain visible.', style: theme.textTheme.bodySmall)),
       ],
     ]);
   }
+
+  Widget _configRow({required IconData icon, required String title, required String value,
+    required VoidCallback? onTap}) {
+    final theme = Theme.of(context);
+    return Material(color: Colors.transparent, child: InkWell(
+      onTap: onTap, borderRadius: BorderRadius.circular(8),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 11),
+        child: Row(children: [
+          Icon(icon, size: 19, color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(width: 9),
+          Expanded(child: Text(title, style: theme.textTheme.bodyMedium)),
+          Flexible(child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
+          const SizedBox(width: 4),
+          Icon(Icons.chevron_right, size: 17, color: theme.colorScheme.onSurfaceVariant),
+        ])),
+    ));
+  }
+
+  Map<String, String> _savedFallbacks() {
+    final saved = _component(_components(widget.template?['notiqComponentsJson']), 'BODY');
+    return _record(saved['bodyFallbackValues']).map((key, value) => MapEntry(key, _text(value)));
+  }
+
+  Future<void> _configurationSheet(String title, List<Widget> children) async {
+    await showModalBottomSheet<void>(
+      context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true,
+      builder: (ctx) => SafeArea(top: false, child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .76),
+        child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Expanded(child: Text(title, style: Theme.of(ctx).textTheme.titleMedium)),
+              IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+            ]),
+            ...children,
+          ])),
+      )),
+    );
+  }
+
+  Future<void> _showVariables(Set<String> variables, Map<String, String> headerSamples,
+      Map<String, String> bodySamples, bool hasSamples) async {
+    final fallbacks = _savedFallbacks();
+    final samples = {...headerSamples, ...bodySamples};
+    String savedFallback(String variable) {
+      final key = fallbacks.keys.where((key) => key.toLowerCase() == variable.toLowerCase()).firstOrNull;
+      return key == null || fallbacks[key]!.trim().isEmpty ? 'Not set' : fallbacks[key]!;
+    }
+    await _configurationSheet('Variables & fallback', [
+      Text('Current template parameters. Values and saved fallbacks are resolved by the server.',
+        style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 10),
+      for (final variable in variables) ...[
+        Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('{{$variable}}', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text('Parameter: $variable'),
+            if (samples.containsKey(variable)) Text('Example: ${samples[variable]}'),
+            Text('Saved fallback: ${savedFallback(variable)}'),
+          ])),
+        const Divider(height: 1),
+      ],
+      const SizedBox(height: 10),
+      Text('Campaign-specific attribute mapping and fallback editing are not available yet.',
+        style: Theme.of(context).textTheme.bodySmall),
+      if (hasSamples) TextButton(
+        onPressed: () {
+          if (!mounted) return;
+          setState(() => showSamples = !showSamples);
+          // Preview switches immediately; close the sheet with its Close button.
+        },
+        child: const Text('Switch examples / placeholders')),
+    ]);
+  }
+
+  Future<void> _showButtons(List<Map<String, dynamic>> buttons) => _configurationSheet('Action buttons', [
+    Text('Buttons belong to the approved template. Labels and fixed destinations are not editable here.',
+      style: Theme.of(context).textTheme.bodySmall),
+    const SizedBox(height: 8),
+    for (final button in buttons) ...[
+      Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_text(button['text']), style: Theme.of(context).textTheme.titleSmall),
+          Text(switch (_text(button['type']).toUpperCase()) {
+            'URL' => 'Website',
+            'PHONE_NUMBER' || 'PHONE' => 'Call',
+            'QUICK_REPLY' => 'Quick reply',
+            'FLOW' => 'WhatsApp Flow',
+            'COPY_CODE' => 'Copy code',
+            _ => _text(button['type']),
+          }),
+          if (_text(button['url']).isNotEmpty) ...[
+            Text(_text(button['url']), maxLines: 3, overflow: TextOverflow.ellipsis),
+            if (_variablePattern.hasMatch(_text(button['url'])))
+              const Text('Dynamic URL parameter · managed by saved template'),
+          ],
+          if (_text(button['phone_number']).isNotEmpty) Text(_text(button['phone_number'])),
+        ])),
+      const Divider(height: 1),
+    ],
+  ]);
 
   Widget _media(String format, Color foreground, Color muted, Color background) {
     final attachment = widget.attachment;
