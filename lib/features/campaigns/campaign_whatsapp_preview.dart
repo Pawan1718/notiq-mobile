@@ -245,23 +245,19 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
         const SizedBox(height: 8),
         _configRow(icon: Icons.attach_file_outlined, title: 'Attachment',
           value: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
-              ? (widget.attachment == null ? 'Add media' : 'Attached') : 'Not in template',
+              ? (widget.attachment == null ? '' : 'Attached') : '',
           onTap: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
               ? widget.onChooseMedia : () => _missingComponent('Attachment',
                   'Choose an approved image, video or document header template to attach media.')),
         _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
-          value: variables.isEmpty ? 'Not in template' : widget.parameterBindings.isEmpty ? '${variables.length}' : '${widget.parameterBindings.length} configured',
+          value: variables.isEmpty ? '' : widget.parameterBindings.isEmpty ? '${variables.length}' : '${widget.parameterBindings.length}/${variables.length}',
           onTap: variables.isEmpty ? () => _missingComponent('Variables & fallback',
             'Choose a template with personalization variables. Attributes and saved fallbacks are managed in Notiq.')
               : () => _showVariables(variables, headerSamples, bodySamples, hasSamples)),
         _configRow(icon: Icons.touch_app_outlined, title: 'Action buttons',
-          value: buttons.isEmpty ? 'Not in template' : '${buttons.length}',
+          value: buttons.isEmpty ? '' : '${buttons.length}',
           onTap: buttons.isEmpty ? () => _missingComponent('Action buttons',
             'Choose an approved template containing the desired action buttons.') : () => _showButtons(buttons)),
-        if (variables.isNotEmpty)
-          Padding(padding: const EdgeInsets.only(top: 4),
-            child: Text(widget.parameterBindings.isEmpty ? 'Dotted underline = variable · sample preview only.' : 'Dotted underline = variable · configured values use the first imported recipient for preview.',
-              style: theme.textTheme.bodySmall)),
         if (_variablePattern.hasMatch(displayBody) || _variablePattern.hasMatch(displayHeader))
           Padding(padding: const EdgeInsets.only(top: 4),
             child: Text('Unresolved placeholders remain visible.', style: theme.textTheme.bodySmall)),
@@ -274,14 +270,19 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     final theme = Theme.of(context);
     return Material(color: Colors.transparent, child: InkWell(
       onTap: onTap, borderRadius: BorderRadius.circular(8),
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 11),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
         child: Row(children: [
           Icon(icon, size: 19, color: theme.colorScheme.onSurfaceVariant),
           const SizedBox(width: 9),
           Expanded(child: Text(title, style: theme.textTheme.bodyMedium)),
-          Flexible(child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
-          const SizedBox(width: 4),
+          if (value.isEmpty)
+            Tooltip(message: 'Not configured', child: Container(width: 6, height: 6,
+              decoration: BoxDecoration(shape: BoxShape.circle,
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: .45))))
+          else
+            Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          const SizedBox(width: 8),
           Icon(Icons.chevron_right, size: 17, color: theme.colorScheme.onSurfaceVariant),
         ])),
     ));
