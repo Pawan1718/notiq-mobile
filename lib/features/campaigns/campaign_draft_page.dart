@@ -36,6 +36,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   final manual = TextEditingController();
   String csvText = '', csvName = '';
   bool readingCsv = false, reviewAudience = false;
+  bool importedConsentConfirmed = false;
   int audiencePage = 1;
   CampaignAudienceImport? get importedAudience {
     if (audience != 1 && audience != 4) return null;
@@ -43,7 +44,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     on FormatException { return null; }
   }
   void changeAudience(int value) => setState(() {
-    audience = value; reviewAudience = false; audiencePage = 1;
+    audience = value; reviewAudience = false; audiencePage = 1; importedConsentConfirmed = false;
     checked = null; checkedSignature = null; error = null;
   });
   Future<void> chooseAudienceCsv() async {
@@ -54,7 +55,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         allowedExtensions: ['csv'], withReadStream: true, withData: false);
       if (!mounted || picked == null || picked.files.isEmpty) return;
       final file = picked.files.single;
-      setState(() { csvText = ''; csvName = ''; checked = null; checkedSignature = null; });
+      setState(() { csvText = ''; csvName = ''; importedConsentConfirmed = false; checked = null; checkedSignature = null; });
       if (file.size > 1024 * 1024 || file.readStream == null) {
         throw const FormatException('Choose a CSV file up to 1 MB.');
       }
@@ -198,6 +199,12 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   };
 
   Map<String,dynamic> request() {
+    if (initial['whatsAppFlowId'] != null && number(initial['whatsAppFlowId']) > 0) {
+      throw StateError('Use Notiq Web to preserve the existing direct Flow configuration.');
+    }
+    if (approvedOnly && initial['whatsAppCommerce'] != null) {
+      throw StateError('Use Notiq Web to preserve the existing commerce configuration.');
+    }
     final selected = approvedOnly ? metaBridge : useTemplate ? ref.read(campaignTemplatesProvider).valueOrNull?.where((t) => number(t['id']) == optional(template)).firstOrNull : null;
     if (approvedOnly) {
       if (optional(provider) == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any((entry) => number(entry['id']) == optional(provider) && isCloudSender(entry))) throw StateError('Choose a configured WhatsApp sender.');
@@ -221,6 +228,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         : null;
     if (parsed != null && (parsed.overflow > 0 || parsed.recipients.isEmpty)) {
       throw StateError('Enter 1–10,000 valid recipients. WhatsApp numbers must include +country code.');
+    }
+    if (channel == 4 && parsed != null && !importedConsentConfirmed) {
+      throw StateError('Confirm that imported WhatsApp recipients have opted in.');
     }
     final recipients = parsed?.recipients ?? <Map<String,dynamic>>[];
     if (scheduleValidation != null) throw StateError(scheduleValidation!);
@@ -384,7 +394,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             latest['totalRecipients'] != readiness['totalRecipients'] ||
             latest['readyRecipients'] != readiness['readyRecipients'] ||
             latest['blockedRecipients'] != readiness['blockedRecipients'] ||
-            latest['scheduledAtUtc'] != readiness['scheduledAtUtc'] ||
+            (scheduledAt != null && latest['scheduledAtUtc'] != readiness['scheduledAtUtc']) ||
             latest['recipientPreviewTruncated'] != readiness['recipientPreviewTruncated'] ||
             jsonEncode(latest['recipientPreview']) != jsonEncode(readiness['recipientPreview'])) {
           throw StateError('Campaign readiness changed. Review and confirm again.');
@@ -423,7 +433,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       initialTime: scheduledAt == null ? TimeOfDay.now() : TimeOfDay.fromDateTime(scheduledAt!),
     );
     if (time == null || !mounted) return;
-    final selected = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    // Wall-clock components belong to the chosen tenant zone, not the device zone.
+    final selected = DateTime.utc(date.year, date.month, date.day, time.hour, time.minute);
     setState(() { scheduledAt = selected; invalidateSchedule(); });
   }
 
@@ -500,7 +511,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        withData: true,
+        withData: false, withReadStream: true,
         allowedExtensions: extensions,
       );
       if (!mounted || picked == null || picked.files.isEmpty) return;
@@ -515,17 +526,24 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         return;
       }
       setState(() { uploading = true; error = null; });
-      final bytes = file.bytes;
-      if (bytes == null) {
-        if (mounted) setState(() => error = 'Cannot read selected file.');
-        return;
+      final stream = file.readStream;
+      if (stream == null) throw const FormatException('Cannot read selected file.');
+      final buffer = BytesBuilder(copy: false);
+      await for (final chunk in stream) {
+        if (!mounted) return;
+        if (buffer.length + chunk.length > limit * 1024 * 1024) {
+          throw const FormatException('Media exceeds the permitted size.');
+        }
+        buffer.add(chunk);
       }
+      final bytes = buffer.takeBytes();
+      if (!mounted || bytes.isEmpty) return;
       final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
         channel: targetChannel, name: file.name, bytes: bytes,
       );
       if (mounted && channel == targetChannel && (!approvedOnly || optional(template) == targetTemplate)) setState(() { uploadedAttachment = uploaded; previewImageBytes = approvedOnly && headerFormat == 'IMAGE' ? bytes : null; checked = null; checkedSignature = null; });
-    } catch (_) {
-      if (mounted) setState(() => error = 'Upload failed. Please retry.');
+    } catch (e) {
+      if (mounted) setState(() => error = e is FormatException ? e.message : 'Upload failed. Please retry.');
     } finally {
       if (mounted) setState(() => uploading = false);
     }
@@ -842,6 +860,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         const SizedBox(height: 8),
         if (audience == 1)
           TextField(controller: manual, onChanged: (_) => setState(() {
+            importedConsentConfirmed = false;
             checked = null; checkedSignature = null; error = null;
           }), minLines: 3, maxLines: 6, decoration: const InputDecoration(
             labelText: 'Recipients', helperMaxLines: 2, helperText: 'One number or name,number per line'))
@@ -878,6 +897,12 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
           _savedAudiencePreview(audience == 3 ? optional(group) : null, busy),
       ],
       const SizedBox(height: 8),
+      if (channel == 4 && (audience == 1 || audience == 4))
+        CheckboxListTile(contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
+          title: const Text('I confirm these recipients have opted in to WhatsApp messages.'),
+          value: importedConsentConfirmed, onChanged: busy ? null : (value) => setState(() {
+            importedConsentConfirmed = value == true; checked = null; checkedSignature = null;
+          })),
       Text('Only message contacts who have opted in. Final eligibility is checked by the server.', style: theme.textTheme.bodySmall),
     ];
   }
@@ -956,7 +981,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     DropdownMenuItem(value: 4, child: Text('WhatsApp')),
                   ],
                   onChanged: widget.id != null || busy ? null : (value) => setState(() {
-                    channel = value ?? 4; provider.clear(); clearMetaSelection();
+                    channel = value ?? 4; importedConsentConfirmed = false; provider.clear(); clearMetaSelection();
                     useTemplate = false; uploadedAttachment = null; error = null;
                   }),
                 ),
