@@ -100,7 +100,7 @@ class CampaignWhatsAppPreview extends StatefulWidget {
   const CampaignWhatsAppPreview({super.key, required this.template, required this.bridge,
     required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate, this.onChooseMedia, this.onRemoveMedia, this.loadAttributes, this.editableParameters = const {},
     this.parameterBindings = const {}, this.parameterPreview = const {}, this.onParametersChanged,
-    this.editableActionParameters = const {}, this.sampleRecipient,
+    this.editableActionParameters = const {}, this.sampleRecipient, this.onChooseActionTemplate,
     this.embedded = false});
   final Set<String> editableParameters, editableActionParameters;
   final Map<String, dynamic>? sampleRecipient;
@@ -109,6 +109,7 @@ class CampaignWhatsAppPreview extends StatefulWidget {
   final ValueChanged<Map<String, CampaignParameterValue>>? onParametersChanged;
   final Future<List<Map<String, dynamic>>> Function()? loadAttributes;
   final VoidCallback? onChooseTemplate, onChooseMedia, onRemoveMedia;
+  final Future<void> Function(String type)? onChooseActionTemplate;
   final bool embedded;
   final Map<String, dynamic>? template, bridge, attachment;
   final String senderName;
@@ -256,8 +257,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
               : () => _showVariables(variables, headerSamples, bodySamples, hasSamples)),
         _configRow(icon: Icons.touch_app_outlined, title: 'Action buttons',
           value: buttons.isEmpty ? '' : '${buttons.length}',
-          onTap: buttons.isEmpty ? () => _missingComponent('Action buttons',
-            'Choose an approved template containing the desired action buttons.') : () => _showButtons(buttons)),
+          onTap: buttons.isEmpty ? (widget.onChooseActionTemplate == null ? null : _chooseActionType) : () => _showButtons(buttons)),
         if (_variablePattern.hasMatch(displayBody) || _variablePattern.hasMatch(displayHeader))
           Padding(padding: const EdgeInsets.only(top: 4),
             child: Text('Unresolved placeholders remain visible.', style: theme.textTheme.bodySmall)),
@@ -385,6 +385,37 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     if (!mounted || result == null) return;
     widget.onParametersChanged?.call({...widget.parameterBindings}..removeWhere((key, _) => widget.editableParameters.contains(key))..addAll(result));
     setState(() => showSamples = true);
+  }
+
+  Future<void> _chooseActionType() async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context, showDragHandle: true, useSafeArea: true,
+      builder: (ctx) => SafeArea(top: false, child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text('Action buttons', style: Theme.of(ctx).textTheme.titleMedium)),
+            IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+          ]),
+          for (final option in const <(String, String, IconData)>[
+            ('URL', 'Visit website', Icons.open_in_new),
+            ('PHONE_NUMBER', 'Call phone number', Icons.call_outlined),
+            ('QUICK_REPLY', 'Quick reply', Icons.reply_rounded),
+            ('FLOW', 'WhatsApp Flow', Icons.dynamic_form_outlined),
+            ('COPY_CODE', 'Copy coupon code', Icons.copy_outlined),
+          ])
+            ListTile(contentPadding: EdgeInsets.zero, dense: true,
+              leading: Icon(option.$3, size: 21), title: Text(option.$2),
+              trailing: const Icon(Icons.chevron_right, size: 18),
+              onTap: () => Navigator.pop(ctx, option.$1)),
+          const SizedBox(height: 4),
+          Text('Choose a button type to find a compatible approved template.',
+            style: Theme.of(ctx).textTheme.bodySmall),
+        ]),
+      )),
+    );
+    if (!mounted || chosen == null) return;
+    await widget.onChooseActionTemplate?.call(chosen);
   }
 
   Future<void> _showButtons(List<Map<String, dynamic>> buttons) async {

@@ -625,16 +625,39 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     return 'Requires a ${format.toLowerCase()} header';
   }
 
-  Future<bool> _chooseApprovedTemplate({String? requiredMediaFormat}) async {
+  String _actionTemplateBlocker(Map<String,dynamic> item, String? type) {
+    if (type == null) return '';
+    try {
+      final raw = item['componentsJson'];
+      final components = raw is String ? jsonDecode(raw) : raw;
+      if (components is List) {
+        for (final component in components.whereType<Map>()) {
+          if (component['type'].toString().toUpperCase() != 'BUTTONS') continue;
+          final buttons = component['buttons'];
+          if (buttons is List && buttons.whereType<Map>().any((button) {
+            final actual = button['type'].toString().toUpperCase();
+            return actual == type || (type == 'PHONE_NUMBER' && actual == 'PHONE');
+          })) return '';
+        }
+      }
+    } catch (_) {}
+    return 'Does not contain the selected button type';
+  }
+
+  Future<bool> _chooseApprovedTemplate({String? requiredMediaFormat, String? requiredActionType}) async {
     final sender = effectiveSenderId;
     if (sender == null || composerBusy) return false;
     FocusManager.instance.primaryFocus?.unfocus();
     final chosen = await showModalBottomSheet<Map<String,dynamic>>(
       context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true,
       builder: (_) => _ApprovedTemplatePicker(repository: ref.read(campaignRepositoryProvider), providerId: sender,
-        blocker: (item) => _mediaTemplateBlocker(item, requiredMediaFormat)),
+        blocker: (item) {
+          final reason = _mediaTemplateBlocker(item, requiredMediaFormat);
+          return reason.isNotEmpty ? reason : _actionTemplateBlocker(item, requiredActionType);
+        }),
     );
     if (!mounted || chosen == null || effectiveSenderId != sender || composerBusy) return false;
+    if (_actionTemplateBlocker(chosen, requiredActionType).isNotEmpty) return false;
     _updateComposer(() { preparingMeta = true; error = null; });
     try {
       final bridge = await ref.read(campaignRepositoryProvider).prepareMetaTemplate(number(chosen['id']));
@@ -1296,6 +1319,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                       checked = null; checkedSignature = null;
                     }) : null,
                     onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
+                    onChooseActionTemplate: canChoose ? (type) async { await _chooseApprovedTemplate(requiredActionType: type); } : null,
                     onChooseMedia: canChoose ? _chooseAttachment : null,
                     onRemoveMedia: canChoose && requiresHeaderMedia ? () => _updateComposer(() {
                       uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null;
