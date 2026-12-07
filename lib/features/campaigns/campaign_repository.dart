@@ -108,6 +108,9 @@ class CampaignRepository {
     return result.data!;
   }
 
+  Future<List<Map<String, dynamic>>> personalizationCatalog() =>
+      lookup('/api/personalization/dynamic-fields/catalog');
+
   Future<Map<String, dynamic>> prepareMetaTemplate(int id) =>
       request('/api/communication/whatsapp/meta-templates/$id/prepare-send', {});
 
