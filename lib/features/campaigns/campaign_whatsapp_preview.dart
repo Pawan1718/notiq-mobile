@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'campaign_parameter_values.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import '../../core/api/api_config.dart';
@@ -97,7 +98,13 @@ Uri? _safeVideoUri(Object? value) {
 
 class CampaignWhatsAppPreview extends StatefulWidget {
   const CampaignWhatsAppPreview({super.key, required this.template, required this.bridge,
-    required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate, this.onChooseMedia, this.onRemoveMedia, this.loadAttributes, this.embedded = false});
+    required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate, this.onChooseMedia, this.onRemoveMedia, this.loadAttributes, this.editableParameters = const {},
+    this.parameterBindings = const {}, this.parameterPreview = const {}, this.onParametersChanged,
+    this.embedded = false});
+  final Set<String> editableParameters;
+  final Map<String, CampaignParameterValue> parameterBindings;
+  final Map<String, String> parameterPreview;
+  final ValueChanged<Map<String, CampaignParameterValue>>? onParametersChanged;
   final Future<List<Map<String, dynamic>>> Function()? loadAttributes;
   final VoidCallback? onChooseTemplate, onChooseMedia, onRemoveMedia;
   final bool embedded;
@@ -133,6 +140,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
       final fallback = savedFallbacks.entries.where((entry) => entry.key.toLowerCase() == key.toLowerCase() && entry.value.trim().isNotEmpty).firstOrNull;
       if (fallback != null) bodyValues.putIfAbsent(key, () => fallback.value);
     }
+    bodyValues.addAll(widget.parameterPreview);
     final hasSamples = headerSamples.isNotEmpty || bodyValues.isNotEmpty;
     final variables = <String>{..._variablePattern.allMatches(headerText).map((m) => m.group(1)!),
       ..._variablePattern.allMatches(rawBody).map((m) => m.group(1)!),
@@ -242,7 +250,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
               ? widget.onChooseMedia : () => _missingComponent('Attachment',
                   'Choose an approved image, video or document header template to attach media.')),
         _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
-          value: variables.isEmpty ? 'Not in template' : '${variables.length}',
+          value: variables.isEmpty ? 'Not in template' : widget.parameterBindings.isEmpty ? '${variables.length}' : '${widget.parameterBindings.length} configured',
           onTap: variables.isEmpty ? () => _missingComponent('Variables & fallback',
             'Choose a template with personalization variables. Attributes and saved fallbacks are managed in Notiq.')
               : () => _showVariables(variables, headerSamples, bodySamples, hasSamples)),
@@ -252,7 +260,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
             'Choose an approved template containing the desired action buttons.') : () => _showButtons(buttons)),
         if (variables.isNotEmpty)
           Padding(padding: const EdgeInsets.only(top: 4),
-            child: Text('Dotted underline = variable · examples and saved fallbacks are preview only.',
+            child: Text(widget.parameterBindings.isEmpty ? 'Dotted underline = variable · sample preview only.' : 'Dotted underline = variable · configured values use the first imported recipient for preview.',
               style: theme.textTheme.bodySmall)),
         if (_variablePattern.hasMatch(displayBody) || _variablePattern.hasMatch(displayHeader))
           Padding(padding: const EdgeInsets.only(top: 4),
@@ -352,8 +360,12 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
         const Divider(height: 1),
       ],
       const SizedBox(height: 10),
-      Text('Campaign-specific attribute mapping and fallback editing are not available yet.',
+      Text(widget.editableParameters.isEmpty
+        ? 'Saved contacts and groups use the server-managed template values. Manage missing defaults in Notiq.'
+        : 'Named body parameters can be configured for manual or CSV recipients. Existing saved templates remain unchanged.',
         style: Theme.of(context).textTheme.bodySmall),
+      if (widget.editableParameters.isNotEmpty && widget.onParametersChanged != null)
+        FilledButton(onPressed: () => _openParameterEditor(), child: const Text('Configure imported recipient values')),
       if (hasSamples) TextButton(
         onPressed: () {
           if (!mounted) return;
@@ -362,6 +374,16 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
         },
         child: const Text('Switch examples / placeholders')),
     ]);
+  }
+
+  Future<void> _openParameterEditor() async {
+    final result = await showModalBottomSheet<Map<String, CampaignParameterValue>>(
+      context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true,
+      builder: (_) => _ParameterEditor(parameters: widget.editableParameters,
+        existing: widget.parameterBindings, fallbacks: _savedFallbacks()));
+    if (!mounted || result == null) return;
+    widget.onParametersChanged?.call(result);
+    setState(() => showSamples = true);
   }
 
   Future<void> _showButtons(List<Map<String, dynamic>> buttons) => _configurationSheet('Action buttons', [
@@ -420,6 +442,83 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
           if (subtitle.isNotEmpty) Text(subtitle, style: TextStyle(fontSize: 11, color: muted)),
         ])),
       ]));
+}
+
+class _ParameterEditor extends StatefulWidget {
+  const _ParameterEditor({required this.parameters, required this.existing, required this.fallbacks});
+  final Set<String> parameters;
+  final Map<String, CampaignParameterValue> existing;
+  final Map<String, String> fallbacks;
+  @override
+  State<_ParameterEditor> createState() => _ParameterEditorState();
+}
+
+class _ParameterEditorState extends State<_ParameterEditor> {
+  final form = GlobalKey<FormState>();
+  final sources = <String, String>{};
+  final values = <String, TextEditingController>{};
+  @override
+  void initState() {
+    super.initState();
+    for (final key in widget.parameters) {
+      sources[key] = widget.existing[key]?.source ?? '';
+      values[key] = TextEditingController(text: widget.existing[key]?.fallback ??
+        widget.fallbacks[key] ?? '');
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final controller in values.values) { controller.dispose(); }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(top: false, child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .70),
+        child: Form(key: form, child: Column(children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [
+            Expanded(child: Text('Configure variables', style: theme.textTheme.titleMedium)),
+            IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close), tooltip: 'Cancel'),
+          ])),
+          Expanded(child: ListView(padding: const EdgeInsets.all(16), children: [
+            const Text('Values are sent for manual or CSV recipients only. Template defaults are unchanged.'),
+            const SizedBox(height: 14),
+            for (final key in widget.parameters) ...[
+              Text('{{$key}}', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: sources[key], isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Attribute'),
+                items: [const DropdownMenuItem(value: '', child: Text('Use template default')),
+                  for (final source in CampaignParameterValue.sources.entries)
+                    DropdownMenuItem(value: source.key, child: Text(source.value))],
+                onChanged: (value) => setState(() => sources[key] = value ?? '')),
+              if (sources[key]!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                TextFormField(controller: values[key], maxLength: 100,
+                  decoration: InputDecoration(labelText: sources[key] == 'static' ? 'Value' : 'Fallback'),
+                  validator: (value) => sources[key] == 'static' && (value ?? '').trim().isEmpty ? 'Enter a value' : null),
+              ],
+              const Divider(height: 24),
+            ],
+          ])),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: SizedBox(width: double.infinity, child: FilledButton(
+              onPressed: () {
+                if (form.currentState?.validate() != true) return;
+                Navigator.pop(context, <String, CampaignParameterValue>{
+                  for (final key in widget.parameters)
+                    if (sources[key]!.isNotEmpty)
+                      key: CampaignParameterValue(source: sources[key]!, fallback: values[key]!.text.trim()),
+                });
+              }, child: const Text('Apply changes')))),
+        ])),
+      )));
+  }
 }
 
 class _VideoPreviewDialog extends StatefulWidget {
