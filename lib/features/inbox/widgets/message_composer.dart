@@ -63,9 +63,6 @@ class MessageComposer extends StatelessWidget {
               trailing: IconButton(tooltip: 'Remove attachment', onPressed: busy || blocked ? null : onRemoveAttachment,
                 icon: const Icon(Icons.close)),
             ),
-          if (!enabled)
-            Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 4), child: Align(alignment: Alignment.centerLeft,
-              child: Text(hint, style: Theme.of(context).textTheme.bodySmall))),
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             if (onAttachment != null || onQuickReplies != null || onDictation != null)
               PopupMenuButton<String>(
@@ -93,7 +90,7 @@ class MessageComposer extends StatelessWidget {
               minLines: 1, maxLines: compact ? 3 : 5, textCapitalization: TextCapitalization.sentences,
               keyboardType: TextInputType.multiline, textInputAction: TextInputAction.newline,
               decoration: InputDecoration(
-                hintText: enabled ? hint : 'Message', isDense: true,
+                hintText: hint, isDense: true,
                 filled: true, fillColor: colors.surfaceContainerLow,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 suffixIcon: compact ? null : IconButton(

@@ -709,7 +709,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         (item.contactId ?? 0) > 0 && (item.providerSettingId ?? 0) > 0;
   }
 
-  DateTime? _replyWindowExpiry(InboxHistoryPage? history, DateTime now) {
+  DateTime? _replyWindowExpiry(DateTime now) {
+    final history = _previousLatest;
     if (channel != InboxChannel.whatsapp || history == null) return null;
     DateTime? lastInbound;
     for (final message in history.items.followedBy(olderMessages)) {
@@ -723,10 +724,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
 
   bool get _windowKnownOpen {
     if (channel != InboxChannel.whatsapp) return true;
-    final state = ref.read(inboxHistoryProvider(widget.conversationId));
-    if (state.isLoading || state.hasError) return false;
     final now = DateTime.now();
-    return _replyWindowExpiry(state.asData?.value, now)?.isAfter(now) == true;
+    return _replyWindowExpiry(now)?.isAfter(now) == true;
   }
 
   void _scheduleReplyWindowExpiry(DateTime? expiry, DateTime now) {
@@ -849,13 +848,13 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
     ref.listen(inboxHistoryProvider(widget.conversationId), (_, next) {
       final data = next.asData?.value;
-      if (data != null) {
+      if (data != null && !next.isLoading && !next.hasError) {
         _sessionCache.saveHistory(widget.conversationId, data);
         // Keep the previously loaded window when the newest page advances.
         _acceptLatest(data);
       }
     });
-    if (messages.asData != null) {
+    if (messages.asData != null && !messages.isLoading && !messages.hasError) {
       _sessionCache.saveHistory(widget.conversationId, messages.asData!.value);
       _acceptLatest(messages.asData!.value);
     }
@@ -868,14 +867,15 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     final theme = NotiqTheme.conversation(Theme.of(context));
     final colors = theme.colorScheme;
     final now = DateTime.now();
-    final replyExpiry = _replyWindowExpiry(visible, now);
+    final replyExpiry = _replyWindowExpiry(now);
     _scheduleReplyWindowExpiry(replyExpiry, now);
     final windowClosed = replyExpiry != null && !replyExpiry.isAfter(now);
     final replyWindowOpen = channel != InboxChannel.whatsapp ||
-        (!messages.isLoading && !messages.hasError && replyExpiry?.isAfter(now) == true);
-    final replyWindowNotice = windowClosed ? 'WhatsApp reply window closed'
-        : messages.isLoading ? 'Checking WhatsApp reply window…'
-        : 'WhatsApp reply window unavailable';
+        replyExpiry?.isAfter(now) == true;
+    final showWindowUnavailable = channel == InboxChannel.whatsapp &&
+        (_previousLatest != null || messages.hasError) && !replyWindowOpen &&
+        !windowClosed;
+    const closedWindowLabel = 'WhatsApp reply window closed';
     final page = Scaffold(
       appBar: AppBar(
         toolbarHeight: (56 + (MediaQuery.textScalerOf(context).scale(14) / 14 - 1).clamp(0.0, 1.0) * 24).toDouble(),
@@ -1085,7 +1085,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
             _ReplyNotice(
               mint: true,
               message: 'Mint is handling this chat',
-              detail: windowClosed ? replyWindowNotice : null,
+              detail: windowClosed ? closedWindowLabel : null,
               action: !_assignedElsewhere && InboxChannel.supported.contains(channel)
                   ? TextButton(
                       style: TextButton.styleFrom(foregroundColor: colors.onPrimaryContainer),
@@ -1096,8 +1096,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                     )
                   : null,
             )
-          else if (windowClosed || (_canReplyAsCurrentUser && !replyWindowOpen))
-            _ReplyNotice(message: replyWindowNotice)
+          else if (windowClosed)
+            const _ReplyNotice(message: closedWindowLabel)
           else
             MessageComposer(
               focusNode: _composerFocus,
@@ -1109,7 +1109,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
               dictating: dictating,
               startingDictation: startingDictation,
               hint: _assignedElsewhere ? 'Assigned to another agent' :
-                  !_canReplyAsCurrentUser ? 'Replies unavailable' : 'Message',
+                  !_canReplyAsCurrentUser ? 'Replies unavailable' :
+                  showWindowUnavailable ? 'WhatsApp reply window unavailable' : 'Message',
               attachment: attachment,
               onRemoveAttachment: () => setState(() => attachment = null),
               onSend: sendReply,
