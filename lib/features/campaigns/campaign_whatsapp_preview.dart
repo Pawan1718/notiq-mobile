@@ -100,8 +100,10 @@ class CampaignWhatsAppPreview extends StatefulWidget {
   const CampaignWhatsAppPreview({super.key, required this.template, required this.bridge,
     required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate, this.onChooseMedia, this.onRemoveMedia, this.loadAttributes, this.editableParameters = const {},
     this.parameterBindings = const {}, this.parameterPreview = const {}, this.onParametersChanged,
+    this.editableActionParameters = const {}, this.sampleRecipient,
     this.embedded = false});
-  final Set<String> editableParameters;
+  final Set<String> editableParameters, editableActionParameters;
+  final Map<String, dynamic>? sampleRecipient;
   final Map<String, CampaignParameterValue> parameterBindings;
   final Map<String, String> parameterPreview;
   final ValueChanged<Map<String, CampaignParameterValue>>? onParametersChanged;
@@ -199,7 +201,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (['IMAGE','VIDEO','DOCUMENT'].contains(format))
                     Padding(padding: const EdgeInsets.all(5), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      GestureDetector(onTap: widget.attachment == null || format != 'VIDEO' ? widget.onChooseMedia : null, child: _media(format, foreground, muted, separator)),
+                      GestureDetector(onTap: widget.onChooseMedia != null && (widget.attachment == null || format != 'VIDEO') ? () => _openAttachment(format) : null, child: _media(format, foreground, muted, separator)),
                       if (widget.onChooseMedia != null) Wrap(alignment: WrapAlignment.end, children: [
                         TextButton.icon(onPressed: widget.onChooseMedia, icon: const Icon(Icons.edit_outlined, size: 16), label: Text(widget.attachment == null ? 'Add media' : 'Replace')),
                         if (widget.attachment != null && widget.onRemoveMedia != null) IconButton(tooltip: 'Remove media', onPressed: widget.onRemoveMedia, icon: const Icon(Icons.close, size: 18)),
@@ -247,10 +249,10 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
           value: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
               ? (widget.attachment == null ? '' : 'Attached') : '',
           onTap: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
-              ? widget.onChooseMedia : () => _missingComponent('Attachment',
+              ? (widget.onChooseMedia == null ? null : () => _openAttachment(format)) : () => _missingComponent('Attachment',
                   'Choose an approved image, video or document header template to attach media.')),
         _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
-          value: variables.isEmpty ? '' : widget.parameterBindings.isEmpty ? '${variables.length}' : '${widget.parameterBindings.length}/${variables.length}',
+          value: variables.isEmpty ? '' : !widget.parameterBindings.keys.any(variables.contains) ? '${variables.length}' : '${widget.parameterBindings.keys.where(variables.contains).length}/${variables.length}',
           onTap: variables.isEmpty ? () => _missingComponent('Variables & fallback',
             'Choose a template with personalization variables. Attributes and saved fallbacks are managed in Notiq.')
               : () => _showVariables(variables, headerSamples, bodySamples, hasSamples)),
@@ -383,36 +385,73 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
       builder: (_) => _ParameterEditor(parameters: widget.editableParameters,
         existing: widget.parameterBindings, fallbacks: _savedFallbacks()));
     if (!mounted || result == null) return;
-    widget.onParametersChanged?.call(result);
+    widget.onParametersChanged?.call({...widget.parameterBindings}..removeWhere((key, _) => widget.editableParameters.contains(key))..addAll(result));
     setState(() => showSamples = true);
   }
 
-  Future<void> _showButtons(List<Map<String, dynamic>> buttons) => _configurationSheet('Action buttons', [
-    Text('Buttons belong to the approved template. Labels and fixed destinations are not editable here.',
-      style: Theme.of(context).textTheme.bodySmall),
-    const SizedBox(height: 8),
-    for (final button in buttons) ...[
-      Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(_text(button['text']), style: Theme.of(context).textTheme.titleSmall),
-          Text(switch (_text(button['type']).toUpperCase()) {
-            'URL' => 'Website',
-            'PHONE_NUMBER' || 'PHONE' => 'Call',
-            'QUICK_REPLY' => 'Quick reply',
-            'FLOW' => 'WhatsApp Flow',
-            'COPY_CODE' => 'Copy code',
-            _ => _text(button['type']),
-          }),
-          if (_text(button['url']).isNotEmpty) ...[
-            Text(_text(button['url']), maxLines: 3, overflow: TextOverflow.ellipsis),
-            if (_variablePattern.hasMatch(_text(button['url'])))
-              const Text('Dynamic URL parameter · managed by saved template'),
-          ],
-          if (_text(button['phone_number']).isNotEmpty) Text(_text(button['phone_number'])),
-        ])),
-      const Divider(height: 1),
-    ],
-  ]);
+  Future<void> _showButtons(List<Map<String, dynamic>> buttons) async {
+    // Read the raw ordered list, not the filtered preview list, to preserve
+    // provider button positions when matching semantic metadata.
+    final raw = _records(_component(_components(widget.template?['componentsJson']), 'BUTTONS')['buttons']);
+    final bindings = campaignDynamicUrlBindings(widget.template);
+    final editable = bindings.values.where(widget.editableActionParameters.contains).toSet();
+    final result = await showModalBottomSheet<Map<String, CampaignParameterValue>>(
+      context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true,
+      builder: (_) => _ActionParameterEditor(
+        buttons: raw, bindings: bindings, editable: widget.onParametersChanged == null ? const <String>{} : editable,
+        existing: widget.parameterBindings, recipient: widget.sampleRecipient,
+        resolved: widget.parameterPreview, bodyParameters: widget.editableParameters),
+    );
+    if (!mounted || result == null) return;
+    widget.onParametersChanged?.call({...widget.parameterBindings}
+      ..removeWhere((key, _) => editable.contains(key))..addAll(result));
+  }
+
+  String _attachmentSizeLabel() {
+    final raw = widget.attachment?['attachmentSize'];
+    final bytes = raw is num ? raw.toDouble() : double.tryParse(raw.toString());
+    if (bytes == null || !bytes.isFinite || bytes <= 0) return '';
+    if (bytes >= 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${bytes.toInt()} B';
+  }
+
+  Future<void> _openAttachment(String format) async {
+    if (widget.onChooseMedia == null) return;
+    // No type-selection sheet before the native picker.
+    if (widget.attachment == null) {
+      widget.onChooseMedia?.call();
+      return;
+    }
+    final action = await showModalBottomSheet<String>(
+      context: context, useSafeArea: true, showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final color = theme.colorScheme;
+        final size = _attachmentSizeLabel();
+        return SafeArea(top: false, child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Attachment', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
+            _media(format, color.onSurface, color.onSurfaceVariant, color.surfaceContainerHighest),
+            if (size.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(size, style: theme.textTheme.bodySmall)),
+            const SizedBox(height: 8),
+            ListTile(contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.swap_horiz), title: const Text('Replace attachment'),
+              onTap: () => Navigator.pop(ctx, 'replace')),
+            if (widget.onRemoveMedia != null)
+              ListTile(contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.delete_outline, color: color.error),
+                title: Text('Remove attachment', style: TextStyle(color: color.error)),
+                onTap: () => Navigator.pop(ctx, 'remove')),
+          ]),
+        ));
+      });
+    if (!mounted) return;
+    if (action == 'replace') widget.onChooseMedia?.call();
+    if (action == 'remove') widget.onRemoveMedia?.call();
+  }
 
   Widget _media(String format, Color foreground, Color muted, Color background) {
     final attachment = widget.attachment;
@@ -427,7 +466,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     final uri = format == 'VIDEO' && attachment != null ? _safeVideoUri(attachment['attachmentUrl']) : null;
     final label = _mediaLabel(icon, attachment == null ? 'Upload ${format.toLowerCase()} to preview'
       : name.isEmpty ? 'Header media' : name,
-      attachment == null ? '' : uri != null ? 'Tap to play preview' : format == 'DOCUMENT' ? 'Document attachment' : 'Media attached',
+      attachment == null ? '' : [uri != null ? 'Tap to play preview' : format == 'DOCUMENT' ? 'Document attachment' : 'Media attached', _attachmentSizeLabel()].where((part) => part.isNotEmpty).join(' · '),
       foreground, muted, background);
     if (uri == null) return label;
     return InkWell(borderRadius: BorderRadius.circular(8), onTap: () => showDialog<void>(
@@ -443,6 +482,275 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
           if (subtitle.isNotEmpty) Text(subtitle, style: TextStyle(fontSize: 11, color: muted)),
         ])),
       ]));
+}
+
+class _ActionParameterEditor extends StatefulWidget {
+  const _ActionParameterEditor({required this.buttons, required this.bindings,
+    required this.editable, required this.existing, required this.recipient,
+    required this.resolved, required this.bodyParameters});
+  final List<Map<String, dynamic>> buttons;
+  final Map<int, String> bindings;
+  final Set<String> editable, bodyParameters;
+  final Map<String, CampaignParameterValue> existing;
+  final Map<String, dynamic>? recipient;
+  final Map<String, String> resolved;
+  @override
+  State<_ActionParameterEditor> createState() => _ActionParameterEditorState();
+}
+
+class _ActionParameterEditorState extends State<_ActionParameterEditor> {
+  final form = GlobalKey<FormState>();
+  final sources = <String, String>{};
+  final values = <String, TextEditingController>{};
+  @override
+  void initState() {
+    super.initState();
+    for (final key in widget.editable) {
+      sources[key] = widget.existing[key]?.source ?? '';
+      values[key] = TextEditingController(text: widget.existing[key]?.fallback ?? '');
+    }
+  }
+  @override
+  void dispose() {
+    for (final value in values.values) { value.dispose(); }
+    super.dispose();
+  }
+  String _preview(String url, String? key) {
+    if (key == null) return url;
+    String? value;
+    if (widget.editable.contains(key)) {
+      final source = sources[key] ?? '';
+      if (source.isNotEmpty) {
+        value = CampaignParameterValue(source: source, fallback: values[key]!.text)
+          .resolve(widget.recipient ?? const <String, dynamic>{});
+      }
+    } else {
+      value = widget.resolved[key];
+    }
+    if (value == null || value.isEmpty) return url;
+    return url.replaceFirst(RegExp(r'\{\{\s*[A-Za-z0-9_.-]+\s*\}\} {
+  const _ParameterEditor({required this.parameters, required this.existing, required this.fallbacks});
+  final Set<String> parameters;
+  final Map<String, CampaignParameterValue> existing;
+  final Map<String, String> fallbacks;
+  @override
+  State<_ParameterEditor> createState() => _ParameterEditorState();
+}
+
+class _ParameterEditorState extends State<_ParameterEditor> {
+  final form = GlobalKey<FormState>();
+  final sources = <String, String>{};
+  final values = <String, TextEditingController>{};
+  @override
+  void initState() {
+    super.initState();
+    for (final key in widget.parameters) {
+      sources[key] = widget.existing[key]?.source ?? '';
+      values[key] = TextEditingController(text: widget.existing[key]?.fallback ??
+        widget.fallbacks[key] ?? '');
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final controller in values.values) { controller.dispose(); }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(top: false, child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .70),
+        child: Form(key: form, child: Column(children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [
+            Expanded(child: Text('Configure variables', style: theme.textTheme.titleMedium)),
+            IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close), tooltip: 'Cancel'),
+          ])),
+          Expanded(child: ListView(padding: const EdgeInsets.all(16), children: [
+            const Text('Values are sent for manual or CSV recipients only. Template defaults are unchanged.'),
+            const SizedBox(height: 14),
+            for (final key in widget.parameters) ...[
+              Text('{{$key}}', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: sources[key], isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Attribute'),
+                items: [const DropdownMenuItem(value: '', child: Text('Use template default')),
+                  for (final source in CampaignParameterValue.sources.entries)
+                    DropdownMenuItem(value: source.key, child: Text(source.value))],
+                onChanged: (value) => setState(() => sources[key] = value ?? '')),
+              if (sources[key]!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                TextFormField(controller: values[key], maxLength: 100,
+                  decoration: InputDecoration(labelText: sources[key] == 'static' ? 'Value' : 'Fallback'),
+                  validator: (value) => sources[key] == 'static' && (value ?? '').trim().isEmpty ? 'Enter a value' : null),
+              ],
+              const Divider(height: 24),
+            ],
+          ])),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: SizedBox(width: double.infinity, child: FilledButton(
+              onPressed: () {
+                if (form.currentState?.validate() != true) return;
+                Navigator.pop(context, <String, CampaignParameterValue>{
+                  for (final key in widget.parameters)
+                    if (sources[key]!.isNotEmpty)
+                      key: CampaignParameterValue(source: sources[key]!, fallback: values[key]!.text.trim()),
+                });
+              }, child: const Text('Apply changes')))),
+        ])),
+      )));
+  }
+}
+
+class _VideoPreviewDialog extends StatefulWidget {
+  const _VideoPreviewDialog({required this.uri});
+  final Uri uri;
+  @override
+  State<_VideoPreviewDialog> createState() => _VideoPreviewDialogState();
+}
+class _VideoPreviewDialogState extends State<_VideoPreviewDialog> {
+  late final VideoPlayerController controller;
+  late final Future<void> initialization;
+  @override
+  void initState() {
+    super.initState();
+    controller = VideoPlayerController.networkUrl(widget.uri);
+    initialization = controller.initialize();
+  }
+  @override
+  void dispose() { controller.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Video preview'),
+    content: SizedBox(width: 320, child: FutureBuilder<void>(future: initialization, builder: (context, snapshot) {
+      if (snapshot.hasError) return const Text('Video preview unavailable. The attachment remains selected.');
+      if (snapshot.connectionState != ConnectionState.done) return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()));
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        AspectRatio(aspectRatio: controller.value.aspectRatio, child: VideoPlayer(controller)),
+        ValueListenableBuilder<VideoPlayerValue>(valueListenable: controller, builder: (_, value, __) =>
+          IconButton(tooltip: value.isPlaying ? 'Pause' : 'Play',
+            onPressed: () { if (value.isPlaying) { controller.pause(); } else { controller.play(); } },
+            icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow))),
+      ]);
+    })),
+    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+  );
+}
+), value);
+  }
+  IconData _icon(String type) => switch (type) {
+    'URL' => Icons.open_in_new, 'PHONE_NUMBER' || 'PHONE' => Icons.call_outlined,
+    'QUICK_REPLY' => Icons.reply_rounded, 'FLOW' => Icons.dynamic_form_outlined,
+    'COPY_CODE' => Icons.copy_outlined, _ => Icons.touch_app_outlined,
+  };
+  String _label(String type) => switch (type) {
+    'URL' => 'Website', 'PHONE_NUMBER' || 'PHONE' => 'Call',
+    'QUICK_REPLY' => 'Quick reply', 'FLOW' => 'WhatsApp Flow',
+    'COPY_CODE' => 'Copy code', _ => type,
+  };
+  Widget _button(int index, ThemeData theme, Set<String> shown) {
+    final button = widget.buttons[index];
+    final label = _text(button['text']);
+    if (label.trim().isEmpty) return const SizedBox.shrink();
+    final type = _text(button['type']).toUpperCase();
+    final url = _text(button['url']);
+    final phone = _text(button['phone_number']);
+    final key = widget.bindings[index];
+    final canEdit = key != null && widget.editable.contains(key);
+    final editHere = key != null && canEdit && shown.add(key);
+    final preview = _preview(url, key);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Icon(_icon(type), size: 20, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: theme.textTheme.titleSmall),
+          Text(_label(type), style: theme.textTheme.bodySmall),
+        ])),
+        if (!canEdit) Icon(Icons.lock_outline, size: 16, color: theme.colorScheme.onSurfaceVariant),
+      ]),
+      if (url.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text(url, style: theme.textTheme.bodySmall, maxLines: 3, overflow: TextOverflow.ellipsis),
+      ],
+      if (phone.isNotEmpty) Text(phone, style: theme.textTheme.bodySmall),
+      if (key != null && !canEdit)
+        Text('Managed by the saved template', style: theme.textTheme.bodySmall),
+      if (editHere) ...[
+        const SizedBox(height: 10),
+        Text('Parameter: {{$key}}', style: theme.textTheme.labelMedium),
+        if (widget.bodyParameters.contains(key))
+          Text('Shared with message variables', style: theme.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          value: sources[key], isExpanded: true,
+          decoration: const InputDecoration(labelText: 'URL parameter source'),
+          items: [const DropdownMenuItem(value: '', child: Text('Use template default')),
+            for (final source in CampaignParameterValue.sources.entries)
+              DropdownMenuItem(value: source.key, child: Text(source.value))],
+          onChanged: (value) => setState(() => sources[key] = value ?? '')),
+        if (sources[key]!.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          TextFormField(controller: values[key], maxLength: 100,
+            decoration: InputDecoration(labelText: sources[key] == 'static' ? 'Value' : 'Fallback'),
+            onChanged: (_) => setState(() {}),
+            validator: (value) {
+              final text = (value ?? '').trim();
+              if (sources[key] == 'static' && text.isEmpty) return 'Enter a value';
+              if (text.contains('{') || text.contains('}') || text.contains('\n') || text.contains('\r')) return 'Enter a literal URL parameter';
+              return null;
+            }),
+        ],
+      ] else if (canEdit)
+        Text('Uses the same parameter {{$key}}', style: theme.textTheme.bodySmall),
+      if (key != null && preview != url) ...[
+        const SizedBox(height: 8),
+        Text('URL preview', style: theme.textTheme.labelSmall),
+        SelectableText(preview, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary)),
+      ],
+      const Divider(height: 24),
+    ]);
+  }
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final shown = <String>{};
+    final children = <Widget>[
+      for (var i = 0; i < widget.buttons.length; i++) _button(i, theme, shown),
+    ];
+    return Padding(padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(top: false, child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .70),
+        child: Form(key: form, child: Column(children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [
+            Expanded(child: Text('Action buttons', style: theme.textTheme.titleMedium)),
+            IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close), tooltip: 'Close'),
+          ])),
+          Expanded(child: ListView(padding: const EdgeInsets.all(16), children: [
+            Text(widget.editable.isEmpty
+              ? 'Approved buttons are managed by the template. Fixed destinations cannot be edited.'
+              : 'Configure URL parameters for manual or CSV recipients. Preview uses the first recipient when available.',
+              style: theme.textTheme.bodySmall),
+            const SizedBox(height: 16),
+            ...children,
+          ])),
+          if (widget.editable.isNotEmpty)
+            Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: SizedBox(width: double.infinity, child: FilledButton(
+                onPressed: () {
+                  if (form.currentState?.validate() != true) return;
+                  Navigator.pop(context, <String, CampaignParameterValue>{
+                    for (final key in widget.editable)
+                      if (sources[key]!.isNotEmpty)
+                        key: CampaignParameterValue(source: sources[key]!, fallback: values[key]!.text.trim()),
+                  });
+                }, child: const Text('Apply changes')))),
+        ])),
+      )));
+  }
 }
 
 class _ParameterEditor extends StatefulWidget {
