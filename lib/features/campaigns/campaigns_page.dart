@@ -201,7 +201,12 @@ class _CampaignRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final localizations = MaterialLocalizations.of(context);
-    final rawStatus = item.status.toLowerCase();
+    final rawStatus = item.status.trim().toLowerCase();
+    final showStatus = switch (rawStatus) {
+      'draft' || 'queued' || 'scheduled' || 'processing' || 'running' ||
+      'cancelled' || 'canceled' => true,
+      _ => false,
+    };
     final running = rawStatus == 'processing' || rawStatus == 'running';
     final scheduled = rawStatus == 'scheduled' ? item.scheduledAt?.toLocal() : null;
     final created = item.createdAt?.toLocal();
@@ -265,19 +270,23 @@ class _CampaignRow extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                LayoutBuilder(builder: (context, constraints) => Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: Text(item.name,
-                      maxLines: 2, overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall)),
-                    const SizedBox(width: 8),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: constraints.maxWidth * .42),
-                      child: _CampaignStatusLabel(status: rawStatus),
-                    ),
-                  ],
-                )),
+                if (showStatus)
+                  LayoutBuilder(builder: (context, constraints) => Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: Text(item.name,
+                        maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall)),
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: constraints.maxWidth * .42),
+                        child: _CampaignStatusLabel(status: rawStatus),
+                      ),
+                    ],
+                  ))
+                else
+                  Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall),
                 const SizedBox(height: 3),
                 Wrap(spacing: 8, runSpacing: 3, children: [
                   Text(metadata, style: secondaryStyle),
@@ -319,12 +328,6 @@ class _CampaignStatusLabel extends StatelessWidget {
       'queued' => ('Queued', 'Queued', blue),
       'scheduled' => ('Scheduled', 'Scheduled', blue),
       'processing' || 'running' => ('Running', 'Running', colors.primary),
-      'completed' => ('Done', 'Completed',
-        dark ? const Color(0xFF86EFAC) : const Color(0xFF166534)),
-      'completedwithfailures' || 'completed with failures' =>
-        ('Partial', 'Completed with failures',
-          dark ? const Color(0xFFFCD34D) : const Color(0xFF92400E)),
-      'failed' => ('Failed', 'Failed', colors.error),
       'cancelled' || 'canceled' => ('Cancelled', 'Cancelled', colors.onSurfaceVariant),
       _ => ('Unknown', 'Unknown status', colors.onSurfaceVariant),
     };
