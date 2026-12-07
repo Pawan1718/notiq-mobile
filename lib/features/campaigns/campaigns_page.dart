@@ -113,55 +113,41 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                   decoration: InputDecoration(
                     hintText: 'Search campaigns',
                     prefixIcon: const Icon(Icons.search_rounded),
-
                   ),
                 ),
               ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  Text('All Campaigns', style: theme.textTheme.titleMedium),
-                  DropdownButtonHideUnderline(
-                    child: DropdownButton<int>(
-                      value: channelFilter ?? 0,
-                      borderRadius: BorderRadius.circular(12),
-                      icon: const Icon(Icons.expand_more_rounded, size: 18),
-                      items: [
-                        for (final channel in _campaignChannels.entries)
-                          DropdownMenuItem(value: channel.key, child: Text(channel.value)),
-                      ],
-                      onChanged: (value) {
-                        if (value == null || value == (channelFilter ?? 0)) return;
-                        setState(() {
-                          channelFilter = value == 0 ? null : value;
-                          page = 1;
-                        });
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(children: [
-                  for (final label in campaignStatusFilters.keys) ...[
-                    ChoiceChip(
-                      label: Text(label),
-                      selected: statusView == label,
-                      onSelected: (_) => setState(() { statusView = label; page = 1; }),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                ]),
-              ),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Row(children: [
+                Expanded(child: _CampaignFilter<int>(
+                  label: 'Channel',
+                  value: channelFilter ?? 0,
+                  choices: _campaignChannels,
+                  onChanged: (value) {
+                    if (value == (channelFilter ?? 0)) return;
+                    setState(() {
+                      channelFilter = value == 0 ? null : value;
+                      page = 1;
+                    });
+                  },
+                )),
+                const SizedBox(width: 8),
+                Expanded(child: _CampaignFilter<String>(
+                  label: 'Status',
+                  value: statusView,
+                  choices: {
+                    for (final status in campaignStatusFilters.keys)
+                      status: status == 'All' ? 'All statuses' : status,
+                  },
+                  onChanged: (value) {
+                    if (value == statusView) return;
+                    setState(() {
+                      statusView = value;
+                      page = 1;
+                    });
+                  },
+                )),
+              ]),
             ),
             Expanded(
               child: result.when(
@@ -194,9 +180,9 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
                                 style: theme.textTheme.bodySmall),
                           ]),
                         ),
-                      for (final item in shown) ...[
-                        _CampaignCard(item: item, onTap: () => openCampaign(item)),
-                        const SizedBox(height: 10),
+                      for (var index = 0; index < shown.length; index++) ...[
+                        if (index > 0) const Divider(height: 1, indent: 46),
+                        _CampaignRow(item: shown[index], onTap: () => openCampaign(shown[index])),
                       ],
                       if (data.totalPages > 1)
                         NotiqPagination(
@@ -217,8 +203,53 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
   }
 }
 
-class _CampaignCard extends StatelessWidget {
-  const _CampaignCard({required this.item, required this.onTap});
+class _CampaignFilter<T> extends StatelessWidget {
+  const _CampaignFilter({
+    required this.label, required this.value, required this.choices, required this.onChanged,
+  });
+
+  final String label;
+  final T value;
+  final Map<T, String> choices;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      label: label,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: theme.colorScheme.outlineVariant),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<T>(
+            value: value,
+            isExpanded: true,
+            borderRadius: BorderRadius.circular(10),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            icon: const Icon(Icons.expand_more_rounded, size: 18),
+            items: [
+              for (final choice in choices.entries)
+                DropdownMenuItem(
+                  value: choice.key,
+                  child: Text(choice.value, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (next) {
+              if (next != null) onChanged(next);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CampaignRow extends StatelessWidget {
+  const _CampaignRow({required this.item, required this.onTap});
   final CampaignItem item;
   final VoidCallback onTap;
 
@@ -226,92 +257,81 @@ class _CampaignCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final status = item.status.toLowerCase() == 'processing' ? 'Running' : item.status;
-    final scheduled = item.status.toLowerCase() == 'scheduled' ? item.scheduledAt : null;
-    final date = (scheduled ?? item.createdAt)?.toLocal();
-    final channelName = _campaignChannels[item.channel] ?? 'Unknown channel';
+    final localizations = MaterialLocalizations.of(context);
+    final rawStatus = item.status.toLowerCase();
+    final running = rawStatus == 'processing' || rawStatus == 'running';
+    final status = running ? 'Running' : item.status;
+    final scheduled = rawStatus == 'scheduled' ? item.scheduledAt?.toLocal() : null;
+    final created = item.createdAt?.toLocal();
+    final channel = _campaignChannels[item.channel] ?? 'Unknown channel';
+    final metadata = [
+      '${item.total} ${item.total == 1 ? 'recipient' : 'recipients'}',
+      if (scheduled != null)
+        '${localizations.formatShortMonthDay(scheduled)}, ${TimeOfDay.fromDateTime(scheduled).format(context)}'
+      else if (created != null)
+        localizations.formatShortMonthDay(created),
+    ].join(' · ');
+    final secondaryStyle = theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
 
-    final progress = item.total > 0
-        ? (item.sent / item.total).clamp(0.0, 1.0) : 0.0;
     return Material(
-      color: colors.surface,
-      borderRadius: BorderRadius.circular(16),
+      type: MaterialType.transparency,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            border: Border.all(color: theme.dividerColor),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                Container(
-                  width: 40, height: 40,
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Center(
-                    child: item.channel == 4 ? const ChannelBadge(channel: 4, size: 24)
-                        : Icon(
-                            switch (item.channel) {
-                              2 => Icons.email_outlined,
-                              3 => Icons.sms_outlined,
-                              _ => Icons.campaign_outlined,
-                            },
-                            color: colors.onPrimaryContainer,
-                            size: 21,
-                          ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Text(item.name,
-                    maxLines: 2, overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium)),
-                const SizedBox(width: 6),
-                const Icon(Icons.chevron_right_rounded, size: 20),
-              ]),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  NotiqStatusChip(label: status),
-                  Text(channelName, style: theme.textTheme.bodySmall),
-                  Text('${item.total} recipients', style: theme.textTheme.bodySmall),
-                  if (date != null)
-                    Text(
-                      '${scheduled != null ? 'Scheduled' : 'Created'} ${MaterialLocalizations.of(context).formatCompactDate(date)}',
-                      style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox.square(
+              dimension: 34,
+              child: Center(
+                child: item.channel == 4
+                    ? const ChannelBadge(channel: 4, size: 26)
+                    : Icon(
+                        switch (item.channel) {
+                          2 => Icons.email_outlined,
+                          3 => Icons.sms_outlined,
+                          _ => Icons.campaign_outlined,
+                        },
+                        semanticLabel: channel,
+                        color: colors.onSurfaceVariant,
+                        size: 21,
+                      ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                LayoutBuilder(builder: (context, constraints) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: Text(item.name,
+                      maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall)),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: constraints.maxWidth * .42),
+                      child: NotiqStatusChip(label: status),
                     ),
+                  ],
+                )),
+                const SizedBox(height: 3),
+                Wrap(spacing: 8, runSpacing: 3, children: [
+                  Text(metadata, style: secondaryStyle),
+                  if (item.failed > 0)
+                    Text('${item.failed} failed', style: secondaryStyle?.copyWith(color: colors.error)),
+                ]),
+                if (running && item.total > 0) ...[
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: (item.sent / item.total).clamp(0.0, 1.0),
+                    semanticsLabel: 'Messages sent',
+                    semanticsValue: '${item.sent} of ${item.total}',
+                    minHeight: 3,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
                 ],
-              ),
-              const SizedBox(height: 14),
-              LinearProgressIndicator(
-                value: progress,
-                minHeight: 5,
-                borderRadius: BorderRadius.circular(8),
-                backgroundColor: colors.surfaceContainerHighest,
-              ),
-              const SizedBox(height: 9),
-              Row(children: [
-                Icon(Icons.send_outlined, size: 14,
-                    color: colors.onSurfaceVariant),
-                const SizedBox(width: 4),
-                Text('${item.sent} sent', style: theme.textTheme.bodySmall),
-                const Spacer(),
-                Icon(Icons.error_outline_rounded, size: 14,
-                    color: item.failed > 0 ? colors.error : colors.onSurfaceVariant),
-                const SizedBox(width: 4),
-                Text('${item.failed} failed', style: theme.textTheme.bodySmall),
               ]),
-            ],
-          ),
+            ),
+          ]),
         ),
       ),
     );
