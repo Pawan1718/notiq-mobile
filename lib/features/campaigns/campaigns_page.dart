@@ -203,7 +203,6 @@ class _CampaignRow extends StatelessWidget {
     final localizations = MaterialLocalizations.of(context);
     final rawStatus = item.status.toLowerCase();
     final running = rawStatus == 'processing' || rawStatus == 'running';
-    final status = running ? 'Running' : item.status;
     final scheduled = rawStatus == 'scheduled' ? item.scheduledAt?.toLocal() : null;
     final created = item.createdAt?.toLocal();
     final channel = _campaignChannels[item.channel] ?? 'Unknown channel';
@@ -227,7 +226,30 @@ class _CampaignRow extends StatelessWidget {
               dimension: 34,
               child: Center(
                 child: item.channel == 4
-                    ? const ChannelBadge(channel: 4, size: 26)
+                    ? Stack(children: [
+                        const Align(
+                          alignment: AlignmentDirectional.topStart,
+                          child: ChannelBadge(channel: 4, size: 26),
+                        ),
+                        PositionedDirectional(
+                          end: 0,
+                          bottom: 0,
+                          child: Container(
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: colors.primaryContainer,
+                              border: Border.all(color: theme.scaffoldBackgroundColor),
+                            ),
+                            child: Icon(
+                              Icons.campaign_rounded,
+                              size: 11,
+                              color: colors.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                      ])
                     : Icon(
                         switch (item.channel) {
                           2 => Icons.email_outlined,
@@ -252,7 +274,7 @@ class _CampaignRow extends StatelessWidget {
                     const SizedBox(width: 8),
                     ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: constraints.maxWidth * .42),
-                      child: NotiqStatusChip(label: status),
+                      child: _CampaignStatusLabel(status: rawStatus),
                     ),
                   ],
                 )),
@@ -277,6 +299,56 @@ class _CampaignRow extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+}
+
+class _CampaignStatusLabel extends StatelessWidget {
+  const _CampaignStatusLabel({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final blue = dark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8);
+    final (label, description, color) = switch (status) {
+      'draft' => ('Draft', 'Draft', colors.onSurfaceVariant),
+      'queued' => ('Queued', 'Queued', blue),
+      'scheduled' => ('Scheduled', 'Scheduled', blue),
+      'processing' || 'running' => ('Running', 'Running', colors.primary),
+      'completed' => ('Done', 'Completed',
+        dark ? const Color(0xFF86EFAC) : const Color(0xFF166534)),
+      'completedwithfailures' || 'completed with failures' =>
+        ('Partial', 'Completed with failures',
+          dark ? const Color(0xFFFCD34D) : const Color(0xFF92400E)),
+      'failed' => ('Failed', 'Failed', colors.error),
+      'cancelled' || 'canceled' => ('Cancelled', 'Cancelled', colors.onSurfaceVariant),
+      _ => ('Unknown', 'Unknown status', colors.onSurfaceVariant),
+    };
+
+    return Semantics(
+      label: description,
+      excludeSemantics: true,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: 5,
+          height: 5,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+            )),
+        ),
+      ]),
     );
   }
 }
@@ -376,7 +448,10 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerLeft,
-              child: NotiqStatusChip(label: item.status),
+              child: NotiqStatusChip(
+                label: item.status.toLowerCase() == 'completedwithfailures'
+                    ? 'Completed with failures' : item.status,
+              ),
             ),
             const SizedBox(height: 20),
             Text('Delivery overview',
