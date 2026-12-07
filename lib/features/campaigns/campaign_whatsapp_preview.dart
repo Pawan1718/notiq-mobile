@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'campaign_parameter_values.dart';
+import 'campaign_attachment_rules.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import '../../core/api/api_config.dart';
@@ -100,13 +102,17 @@ class CampaignWhatsAppPreview extends StatefulWidget {
   const CampaignWhatsAppPreview({super.key, required this.template, required this.bridge,
     required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate, this.onChooseMedia, this.onRemoveMedia, this.loadAttributes, this.editableParameters = const {},
     this.parameterBindings = const {}, this.parameterPreview = const {}, this.onParametersChanged,
-    this.embedded = false});
+    this.attachmentUploading = false, this.attachmentProgress, this.attachmentError,
+    this.onRetryMedia, this.embedded = false});
   final Set<String> editableParameters;
   final Map<String, CampaignParameterValue> parameterBindings;
   final Map<String, String> parameterPreview;
   final ValueChanged<Map<String, CampaignParameterValue>>? onParametersChanged;
   final Future<List<Map<String, dynamic>>> Function()? loadAttributes;
-  final VoidCallback? onChooseTemplate, onChooseMedia, onRemoveMedia;
+  final VoidCallback? onChooseTemplate, onChooseMedia, onRemoveMedia, onRetryMedia;
+  final bool attachmentUploading;
+  final double? attachmentProgress;
+  final String? attachmentError;
   final bool embedded;
   final Map<String, dynamic>? template, bridge, attachment;
   final String senderName;
@@ -243,10 +249,22 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
       ),
       if (selected) ...[
         const SizedBox(height: 8),
-        _configRow(icon: Icons.attach_file_outlined, title: 'Attachment',
-          value: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
-              ? (widget.attachment == null ? '' : 'Attached') : '',
-          onTap: widget.onChooseMedia == null ? null : () => _openAttachment(format)),
+        if (CampaignAttachmentRules.forHeader(format) != null) ...[
+          _configRow(icon: Icons.attach_file_outlined, title: 'Attachment',
+            value: widget.attachment == null ? '' : 'Attached',
+            onTap: widget.onChooseMedia == null ? null : () => _openAttachment(format)),
+          if (widget.attachmentUploading) ...[
+            LinearProgressIndicator(value: widget.attachmentProgress),
+            const SizedBox(height: 4),
+            Text(widget.attachmentProgress == null ? 'Selecting media…' : widget.attachmentProgress! >= 1 ? 'Processing upload…' : 'Uploading '+(widget.attachmentProgress!*100).round().toString()+'%', style: theme.textTheme.bodySmall),
+          ],
+          if (widget.attachmentError != null) ...[
+            Text(widget.attachmentError!, style: TextStyle(color: theme.colorScheme.error)),
+            if (widget.attachment != null) const Text('Previous attachment retained.'),
+            if (widget.onRetryMedia != null) Align(alignment: Alignment.centerLeft,
+              child: TextButton.icon(onPressed: widget.onRetryMedia, icon: const Icon(Icons.refresh), label: const Text('Retry upload'))),
+          ],
+        ],
         _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
           value: variables.isEmpty ? '' : !widget.parameterBindings.keys.any(variables.contains) ? '${variables.length}' : '${widget.parameterBindings.keys.where(variables.contains).length}/${variables.length}',
           onTap: variables.isEmpty ? () => _missingComponent('Variables & fallback',
@@ -442,6 +460,19 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
       : name.isEmpty ? 'Header media' : name,
       attachment == null ? '' : [uri != null ? 'Tap to play preview' : format == 'DOCUMENT' ? 'Document attachment' : 'Media attached', _attachmentSizeLabel()].where((part) => part.isNotEmpty).join(' · '),
       foreground, muted, background);
+    if (format == 'DOCUMENT' && attachment != null && name.toLowerCase().endsWith('.pdf')) {
+      final pdfUri = _safeVideoUri(attachment['attachmentUrl']);
+      if (pdfUri != null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        label,
+        TextButton.icon(icon: const Icon(Icons.picture_as_pdf_outlined, size: 18), label: const Text('Open PDF preview'),
+          onPressed: () async {
+            try {
+              if (await launchUrl(pdfUri, mode: LaunchMode.externalApplication)) return;
+            } catch (_) {}
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to open PDF preview.')));
+          }),
+      ]);
+    }
     if (uri == null) return label;
     return InkWell(borderRadius: BorderRadius.circular(8), onTap: () => showDialog<void>(
       context: context, builder: (_) => _VideoPreviewDialog(uri: uri)), child: label);
