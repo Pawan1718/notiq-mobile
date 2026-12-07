@@ -199,7 +199,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (['IMAGE','VIDEO','DOCUMENT'].contains(format))
                     Padding(padding: const EdgeInsets.all(5), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      GestureDetector(onTap: widget.attachment == null || format != 'VIDEO' ? widget.onChooseMedia : null, child: _media(format, foreground, muted, separator)),
+                      GestureDetector(onTap: widget.onChooseMedia != null && (widget.attachment == null || format != 'VIDEO') ? () => _openAttachment(format) : null, child: _media(format, foreground, muted, separator)),
                       if (widget.onChooseMedia != null) Wrap(alignment: WrapAlignment.end, children: [
                         TextButton.icon(onPressed: widget.onChooseMedia, icon: const Icon(Icons.edit_outlined, size: 16), label: Text(widget.attachment == null ? 'Add media' : 'Replace')),
                         if (widget.attachment != null && widget.onRemoveMedia != null) IconButton(tooltip: 'Remove media', onPressed: widget.onRemoveMedia, icon: const Icon(Icons.close, size: 18)),
@@ -247,7 +247,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
           value: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
               ? (widget.attachment == null ? '' : 'Attached') : '',
           onTap: ['IMAGE','VIDEO','DOCUMENT'].contains(format)
-              ? widget.onChooseMedia : () => _missingComponent('Attachment',
+              ? (widget.onChooseMedia == null ? null : () => _openAttachment(format)) : () => _missingComponent('Attachment',
                   'Choose an approved image, video or document header template to attach media.')),
         _configRow(icon: Icons.data_object_rounded, title: 'Variables & fallback',
           value: variables.isEmpty ? '' : widget.parameterBindings.isEmpty ? '${variables.length}' : '${widget.parameterBindings.length}/${variables.length}',
@@ -414,6 +414,52 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     ],
   ]);
 
+  String _attachmentSizeLabel() {
+    final raw = widget.attachment?['attachmentSize'];
+    final bytes = raw is num ? raw.toDouble() : double.tryParse(raw.toString());
+    if (bytes == null || !bytes.isFinite || bytes <= 0) return '';
+    if (bytes >= 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${bytes.toInt()} B';
+  }
+
+  Future<void> _openAttachment(String format) async {
+    if (widget.onChooseMedia == null) return;
+    // No type-selection sheet before the native picker.
+    if (widget.attachment == null) {
+      widget.onChooseMedia?.call();
+      return;
+    }
+    final action = await showModalBottomSheet<String>(
+      context: context, useSafeArea: true, showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final color = theme.colorScheme;
+        final size = _attachmentSizeLabel();
+        return SafeArea(top: false, child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Attachment', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
+            _media(format, color.onSurface, color.onSurfaceVariant, color.surfaceContainerHighest),
+            if (size.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(size, style: theme.textTheme.bodySmall)),
+            const SizedBox(height: 8),
+            ListTile(contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.swap_horiz), title: const Text('Replace attachment'),
+              onTap: () => Navigator.pop(ctx, 'replace')),
+            if (widget.onRemoveMedia != null)
+              ListTile(contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.delete_outline, color: color.error),
+                title: Text('Remove attachment', style: TextStyle(color: color.error)),
+                onTap: () => Navigator.pop(ctx, 'remove')),
+          ]),
+        ));
+      });
+    if (!mounted) return;
+    if (action == 'replace') widget.onChooseMedia?.call();
+    if (action == 'remove') widget.onRemoveMedia?.call();
+  }
+
   Widget _media(String format, Color foreground, Color muted, Color background) {
     final attachment = widget.attachment;
     final icon = switch (format) { 'IMAGE' => Icons.image_outlined, 'VIDEO' => Icons.play_circle_outline, _ => Icons.description_outlined };
@@ -427,7 +473,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
     final uri = format == 'VIDEO' && attachment != null ? _safeVideoUri(attachment['attachmentUrl']) : null;
     final label = _mediaLabel(icon, attachment == null ? 'Upload ${format.toLowerCase()} to preview'
       : name.isEmpty ? 'Header media' : name,
-      attachment == null ? '' : uri != null ? 'Tap to play preview' : format == 'DOCUMENT' ? 'Document attachment' : 'Media attached',
+      attachment == null ? '' : [uri != null ? 'Tap to play preview' : format == 'DOCUMENT' ? 'Document attachment' : 'Media attached', _attachmentSizeLabel()].where((part) => part.isNotEmpty).join(' · '),
       foreground, muted, background);
     if (uri == null) return label;
     return InkWell(borderRadius: BorderRadius.circular(8), onTap: () => showDialog<void>(
