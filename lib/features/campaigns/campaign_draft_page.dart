@@ -76,6 +76,29 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Map<String,dynamic>? checked, scheduleResult;
   String? checkedSignature, scheduleSignature;
   bool useTemplate = false;
+  bool preparingMeta = false;
+  Map<String,dynamic>? metaTemplate, metaBridge;
+  bool get approvedOnly => channel == 4 && widget.id == null;
+  String get headerFormat => '${metaBridge?['headerFormat'] ?? ''}'.toUpperCase();
+  bool get requiresHeaderMedia => metaBridge?['requiresHeaderMedia'] == true;
+  bool get composerBusy => saving || uploading || readingCsv || preparingMeta;
+  void clearMetaSelection() {
+    metaTemplate = null; metaBridge = null; template.clear();
+    useTemplate = false; uploadedAttachment = null;
+    checked = null; checkedSignature = null;
+  }
+  bool isCloudSender(Map<String,dynamic> entry) =>
+    campaignChannelNumber(entry['channel']) == 4 &&
+    ['4','whatsappcloud'].contains('${entry['providerType']}'.toLowerCase()) &&
+    entry['isEnabled'] == true && entry['isConfigured'] == true;
+  String metaBlocker(Map<String,dynamic> item) {
+    if ('${item['status']}'.toUpperCase() != 'APPROVED') return 'Not approved';
+    if ('${item['category']}'.toUpperCase() == 'AUTHENTICATION') return 'Authentication templates are not for campaigns';
+    if (item['isSendCompatible'] != true) return '${item['sendCompatibilityMessage'] ?? 'Template requires setup'}';
+    final synced = DateTime.tryParse('${item['lastSyncedAtUtc']}');
+    if (synced == null || DateTime.now().toUtc().difference(synced.toUtc()) > const Duration(hours: 24)) return 'Sync template in Notiq Web';
+    return '';
+  }
   bool uploading = false;
   Map<String, dynamic>? uploadedAttachment;
   int channel = 4;
@@ -137,8 +160,14 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   };
 
   Map<String,dynamic> request() {
-    final selected = useTemplate ? ref.read(campaignTemplatesProvider).valueOrNull?.where((t) => number(t['id']) == optional(template)).firstOrNull : null;
-    if (useTemplate && selected == null) throw StateError('Choose an available template.');
+    final selected = approvedOnly ? metaBridge : useTemplate ? ref.read(campaignTemplatesProvider).valueOrNull?.where((t) => number(t['id']) == optional(template)).firstOrNull : null;
+    if (approvedOnly) {
+      if (optional(provider) == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any((entry) => number(entry['id']) == optional(provider) && isCloudSender(entry))) throw StateError('Choose a configured WhatsApp sender.');
+      if (metaTemplate == null || metaBridge == null || optional(template) == null || number(metaTemplate!['providerSettingId']) != optional(provider) || metaBlocker(metaTemplate!).isNotEmpty) throw StateError('Choose an approved WhatsApp template for this sender.');
+      if (preparingMeta || uploading) throw StateError('Wait for template preparation or media upload.');
+      if (requiresHeaderMedia && uploadedAttachment == null) throw StateError('Upload the required template header media.');
+    } else if (useTemplate && selected == null) { throw StateError('Choose an available template.'); }
+    final effectiveAttachment = approvedOnly ? uploadedAttachment : selected ?? uploadedAttachment;
     if (initial.isNotEmpty && ![2,3,4].contains(campaignChannelNumber(initial['channel']))) throw StateError('Unsupported existing campaign channel. Use Web to edit.');
     if (name.text.trim().isEmpty || (audience == 3 && optional(group) == null)) throw StateError('Complete campaign name and audience.');
     if (audience == 3 && !(ref.read(campaignGroupsProvider).valueOrNull ?? []).any(
@@ -159,11 +188,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     if (scheduledAt != null && (zone.text.trim().isEmpty || int.tryParse(lead.text) == null || int.parse(lead.text) < 0 || int.parse(lead.text) > 1440)) throw StateError('Enter a valid time zone and minimum lead (0–1440 minutes).');
     return {'campaignName': name.text.trim(), 'channel': channel, 'audienceType': audience,
       'providerSettingId': optional(provider), 'contactGroupId': audience == 3 ? optional(group) : null,
-      'templateId': useTemplate ? optional(template) : null,
-      'subject': selected?['subject'] ?? subject.text.trim(), 'body': selected?['body'] ?? body.text.trim(),
-      'recipients': recipients, 'hasAttachment': selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
-      for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: (selected != null ? selected[key] : uploadedAttachment?[key]) ?? (key == 'attachmentSize' ? null : ''),
-      'whatsAppCommerce': initial['whatsAppCommerce'], 'previewOnly': false,
+      'templateId': approvedOnly || useTemplate ? optional(template) : null,
+      'subject': approvedOnly ? '' : selected?['subject'] ?? subject.text.trim(), 'body': selected?['body'] ?? body.text.trim(),
+      'recipients': recipients, 'hasAttachment': approvedOnly ? uploadedAttachment != null : selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
+      for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: effectiveAttachment?[key] ?? (key == 'attachmentSize' ? null : ''),
+      'whatsAppCommerce': approvedOnly ? null : initial['whatsAppCommerce'], 'previewOnly': false,
       'scheduledAt': null, 'advancedSchedule': advanced};
   }
   Future<Map<String,dynamic>> draftPayload(Map<String,dynamic> value) async {
@@ -188,7 +217,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> preflight() async {
-    if (saving || uploading || readingCsv) return;
+    if (composerBusy) return;
     setState(() { saving = true; error = null; checked = null; checkedSignature = null; });
     try {
       final value = request();
@@ -199,7 +228,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> save({bool launch = false}) async {
-    if (saving || uploading || readingCsv) return;
+    if (composerBusy) return;
     setState(() { saving = true; error = null; });
     try {
       final value = request();
@@ -257,7 +286,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       data: (items) {
         final options = items.where((entry) =>
           label == 'Provider'
-            ? (campaignChannelNumber(entry['channel']) == channel && entry['isEnabled'] == true)
+            ? (approvedOnly ? isCloudSender(entry) : campaignChannelNumber(entry['channel']) == channel && entry['isEnabled'] == true)
             : label == 'Template'
               ? (campaignChannelNumber(entry['channel']) == channel && entry['isActive'] == true)
               : entry['isActive'] != false
@@ -271,7 +300,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
           isExpanded: true,
           decoration: InputDecoration(labelText: label),
           items: [
-            if (!requiredValue) DropdownMenuItem<int>(
+            if (!requiredValue && !(approvedOnly && label == 'Provider')) DropdownMenuItem<int>(
               value: null, child: Text('Default / none'),
             ),
             ...options.map((entry) => DropdownMenuItem<int>(
@@ -281,7 +310,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             )),
           ],
           onChanged: saving ? null : (value) =>
-              setState(() { controller.text = value?.toString() ?? ''; error = null; if (label == 'Contact group') { audiencePage = 1; checked = null; checkedSignature = null; } }),
+              setState(() { if (label == 'Provider' && approvedOnly && optional(provider) != value) clearMetaSelection(); controller.text = value?.toString() ?? ''; error = null; if (label == 'Contact group') { audiencePage = 1; checked = null; checkedSignature = null; } }),
         );
       },
     );
@@ -298,19 +327,24 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> _chooseAttachment() async {
-    if (channel == 3 || uploading || saving) return;
+    if (channel == 3 || composerBusy || (approvedOnly && !requiresHeaderMedia)) return;
     final targetChannel = channel;
+    final targetTemplate = optional(template);
+    final extensions = approvedOnly ? switch (headerFormat) { 'IMAGE' => const ['jpg','jpeg','png'], 'VIDEO' => const ['mp4'], 'DOCUMENT' => const ['pdf','docx'], _ => const <String>[] } : targetChannel == 4 ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx'] : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx'];
+    if (extensions.isEmpty) return;
     setState(() { uploading = true; error = null; });
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         withData: true,
-        allowedExtensions: targetChannel == 4 ? const ['jpg','jpeg','png','pdf','mp4','mp3','ogg','docx'] : const ['jpg','jpeg','png','webp','pdf','mp4','mp3','ogg','doc','docx'],
+        allowedExtensions: extensions,
       );
       if (!mounted || picked == null || picked.files.isEmpty) return;
       final file = picked.files.single;
       final size = file.size;
       final ext = file.name.split('.').last.toLowerCase();
+      if (!extensions.contains(ext)) throw const FormatException('File type does not match the template header.');
+      if (approvedOnly) setState(() { uploadedAttachment = null; checked = null; checkedSignature = null; });
       final limit = targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24;
       if (size == 0 || size > limit * 1024 * 1024) {
         setState(() => error = 'File must be between 1 byte and $limit MB.');
@@ -325,12 +359,69 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final uploaded = await ref.read(campaignRepositoryProvider).uploadAttachment(
         channel: targetChannel, name: file.name, bytes: bytes,
       );
-      if (mounted && channel == targetChannel) setState(() => uploadedAttachment = uploaded);
+      if (mounted && channel == targetChannel && (!approvedOnly || optional(template) == targetTemplate)) setState(() { uploadedAttachment = uploaded; checked = null; checkedSignature = null; });
     } catch (_) {
       if (mounted) setState(() => error = 'Upload failed. Please retry.');
     } finally {
       if (mounted) setState(() => uploading = false);
     }
+  }
+
+  Future<void> _chooseApprovedTemplate() async {
+    final sender = optional(provider);
+    if (sender == null || composerBusy) return;
+    final chosen = await showModalBottomSheet<Map<String,dynamic>>(
+      context: context, isScrollControlled: true, showDragHandle: true,
+      builder: (_) => _ApprovedTemplatePicker(repository: ref.read(campaignRepositoryProvider), providerId: sender, blocker: metaBlocker),
+    );
+    if (!mounted || chosen == null || optional(provider) != sender || composerBusy) return;
+    setState(() { clearMetaSelection(); preparingMeta = true; error = null; });
+    try {
+      final bridge = await ref.read(campaignRepositoryProvider).prepareMetaTemplate(number(chosen['id']));
+      if (!mounted || optional(provider) != sender) return;
+      if (number(bridge['communicationTemplateId']) <= 0 || number(bridge['metaTemplateId']) != number(chosen['id'])) throw StateError('Template preparation did not return a valid mapping.');
+      setState(() { metaTemplate = chosen; metaBridge = bridge; template.text = '${bridge['communicationTemplateId']}'; useTemplate = true; });
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    } finally { if (mounted) setState(() => preparingMeta = false); }
+  }
+
+  Widget _approvedMessage(ThemeData theme) {
+    final selected = metaTemplate;
+    final text = '${metaBridge?['body'] ?? ''}';
+    final variables = RegExp(r'\{\{\s*([^{}]+?)\s*\}\}').allMatches(text).map((m) => m.group(1)!).toSet();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      OutlinedButton.icon(onPressed: composerBusy || optional(provider) == null ? null : _chooseApprovedTemplate,
+        icon: const Icon(Icons.article_outlined),
+        label: Text(selected == null ? 'Choose approved template' : 'Change template')),
+      if (optional(provider) == null) Text('Select a WhatsApp sender first.', style: theme.textTheme.bodySmall),
+      if (preparingMeta) const LinearProgressIndicator(),
+      if (selected != null) ...[
+        const SizedBox(height: 10),
+        Text('${selected['name']}', style: theme.textTheme.titleSmall),
+        Text('${selected['language']} · ${selected['category']}', style: theme.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        Container(padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerLow, borderRadius: BorderRadius.circular(12)),
+          child: SelectableText(text)),
+        if (variables.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text('Personalization', style: theme.textTheme.labelLarge),
+          Wrap(spacing: 6, runSpacing: 4, children: [for (final variable in variables) Chip(label: Text('{{$variable}}'))]),
+          Text('Saved template mappings resolve recipient values on the server. Edit mappings in Notiq Web.', style: theme.textTheme.bodySmall),
+        ],
+        if (requiresHeaderMedia) ...[
+          const SizedBox(height: 10),
+          Text('Required header · $headerFormat', style: theme.textTheme.labelLarge),
+          OutlinedButton.icon(onPressed: composerBusy ? null : _chooseAttachment, icon: const Icon(Icons.attach_file),
+            label: Text(uploadedAttachment == null ? 'Upload header media' : 'Replace header media')),
+          if (uploadedAttachment != null)
+            InputChip(label: Text('${uploadedAttachment!['attachmentName']}', overflow: TextOverflow.ellipsis),
+              onDeleted: composerBusy ? null : () => setState(() { uploadedAttachment = null; checked = null; checkedSignature = null; })),
+          if (uploading) const LinearProgressIndicator(),
+        ],
+      ],
+    ]);
   }
 
   void _chooseTemplate() {
@@ -479,6 +570,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Widget _messageSection(ThemeData theme) {
+    if (approvedOnly) return _approvedMessage(theme);
     final colors = theme.colorScheme;
     final templates = ref.watch(campaignTemplatesProvider);
     final selectedId = optional(template);
@@ -659,7 +751,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Widget build(BuildContext context) {
     ref.watch(campaignTemplatesProvider);
     final theme = Theme.of(context);
-    final busy = saving || uploading || readingCsv;
+    final busy = composerBusy;
     bool currentPreflight = false;
     if (checked != null) {
       try { currentPreflight = checkedSignature == jsonEncode(request()); } catch (_) {}
@@ -685,14 +777,14 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     DropdownMenuItem(value: 4, child: Text('WhatsApp')),
                   ],
                   onChanged: widget.id != null || busy ? null : (value) => setState(() {
-                    channel = value ?? 4; provider.clear(); template.clear();
+                    channel = value ?? 4; provider.clear(); clearMetaSelection();
                     useTemplate = false; uploadedAttachment = null; error = null;
                   }),
                 ),
                 const SizedBox(height: 12),
               ],
               lookupField(label: 'Provider', controller: provider,
-                source: ref.watch(campaignProvidersProvider)),
+                source: ref.watch(campaignProvidersProvider), requiredValue: approvedOnly),
             ]),
             const SizedBox(height: 12),
             _section('Audience', _audienceSection(busy)),
@@ -732,7 +824,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             const SizedBox(height: 12),
             _section('Review', [
               _summaryRow('Audience', audience == 2 ? 'All contacts' : audience == 1 ? 'Pasted numbers' : audience == 4 ? csvName : 'Contact group'),
-              _summaryRow('Message', useTemplate ? 'Template' : 'Custom message'),
+              _summaryRow('Message', approvedOnly ? '${metaTemplate?['name'] ?? 'Not selected'}' : useTemplate ? 'Template' : 'Custom message'),
               OutlinedButton(onPressed: busy ? null : preflight, child: const Text('Check recipient eligibility')),
               if (currentPreflight) ...[
                 Text('Selected: ${checked!['totalRecipients']} · Ready: ${checked!['readyRecipients']} · Excluded: ${checked!['blockedRecipients']}'),
@@ -769,4 +861,73 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       )),
     );
   }
+}
+
+class _ApprovedTemplatePicker extends StatefulWidget {
+  const _ApprovedTemplatePicker({required this.repository, required this.providerId, required this.blocker});
+  final CampaignRepository repository;
+  final int providerId;
+  final String Function(Map<String,dynamic>) blocker;
+  @override
+  State<_ApprovedTemplatePicker> createState() => _ApprovedTemplatePickerState();
+}
+
+class _ApprovedTemplatePickerState extends State<_ApprovedTemplatePicker> {
+  final search = TextEditingController();
+  int page = 1, generation = 0, totalPages = 1;
+  bool loading = true;
+  String? error;
+  List<Map<String,dynamic>> items = [];
+  @override
+  void initState() { super.initState(); load(); }
+  @override
+  void dispose() { search.dispose(); super.dispose(); }
+  Future<void> load() async {
+    final version = ++generation;
+    setState(() { loading = true; error = null; items = []; });
+    try {
+      final result = await widget.repository.approvedMetaTemplates(widget.providerId, page: page, search: search.text);
+      if (!mounted || version != generation) return;
+      setState(() {
+        items = (result['items'] as List? ?? []).map(objectMap).where((item) =>
+          number(item['providerSettingId']) == widget.providerId &&
+          '${item['status']}'.toUpperCase() == 'APPROVED' &&
+          '${item['category']}'.toUpperCase() != 'AUTHENTICATION').toList();
+        totalPages = number(result['totalPages']);
+      });
+    } catch (_) { if (mounted && version == generation) setState(() => error = 'Unable to load templates.'); }
+    finally { if (mounted && version == generation) setState(() => loading = false); }
+  }
+  @override
+  Widget build(BuildContext context) => SafeArea(top: false, child: Padding(
+    padding: EdgeInsets.fromLTRB(16, 4, 16, MediaQuery.viewInsetsOf(context).bottom + 12),
+    child: SizedBox(height: MediaQuery.sizeOf(context).height * .55,
+      child: Column(children: [
+        Text('Approved WhatsApp templates', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 12),
+        TextField(controller: search, textInputAction: TextInputAction.search,
+          onSubmitted: (_) { page = 1; load(); },
+          decoration: InputDecoration(hintText: 'Search templates', suffixIcon: IconButton(
+            tooltip: 'Search', icon: const Icon(Icons.search), onPressed: () { page = 1; load(); }))),
+        const SizedBox(height: 8),
+        Expanded(child: loading ? const Center(child: CircularProgressIndicator()) :
+          error != null ? Center(child: TextButton(onPressed: load, child: Text('$error Retry'))) :
+          items.isEmpty ? const Center(child: Text('No matching approved campaign templates.')) :
+          ListView.builder(itemCount: items.length, itemBuilder: (_, index) {
+            final item = items[index];
+            final reason = widget.blocker(item);
+            return ListTile(leading: const Icon(Icons.article_outlined),
+              title: Text('${item['name']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${item['language']} · ${item['category']}${reason.isEmpty ? '' : '\n$reason'}'),
+              enabled: reason.isEmpty,
+              onTap: reason.isEmpty ? () => Navigator.pop(context, item) : null);
+          })),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          IconButton(tooltip: 'Previous page', onPressed: loading || page <= 1 ? null : () { page--; load(); }, icon: const Icon(Icons.chevron_left)),
+          Text('Page $page / ${totalPages < 1 ? 1 : totalPages}'),
+          IconButton(tooltip: 'Next page', onPressed: loading || page >= totalPages ? null : () { page++; load(); }, icon: const Icon(Icons.chevron_right)),
+        ]),
+      ]),
+    ),
+  ));
 }
