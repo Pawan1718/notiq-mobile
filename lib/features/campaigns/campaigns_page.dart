@@ -35,8 +35,7 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
       ref.invalidate(filteredCampaignsProvider(filters));
 
   Future<void> createDraft() async {
-    await Navigator.push<void>(
-      context,
+    await Navigator.of(context, rootNavigator: true).push<void>(
       MaterialPageRoute(builder: (_) => const CampaignDraftPage()),
     );
     if (mounted) refresh();
@@ -65,7 +64,8 @@ class _CampaignsPageState extends ConsumerState<CampaignsPage> {
         }
       }
       if (!mounted) return;
-      await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => destination));
+      await Navigator.of(context, rootNavigator: destination is CampaignDraftPage).push<void>(
+        MaterialPageRoute(builder: (_) => destination));
       if (mounted) refresh();
     } finally {
       _openingCampaign = false;
@@ -408,7 +408,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
       final seed = await ref.read(campaignRepositoryProvider).duplicate(widget.id);
       if (!mounted) return;
       if (campaignAudienceNumber(seed['audienceType']) == 4) throw StateError('Use Web to duplicate imported CSV campaigns.');
-      await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => CampaignDraftPage(seed: seed)));
+      await Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute(builder: (_) => CampaignDraftPage(seed: seed)));
       if (mounted) ref.invalidate(filteredCampaignsProvider);
     } catch (e) { if (mounted) setState(() => error = '$e'); }
     finally { if (mounted) setState(() => busy = false); }
@@ -509,8 +509,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
             if (item.canEditDraft)
               FilledButton.tonal(
                   onPressed: () async {
-                    await Navigator.push(
-                        context,
+                    await Navigator.of(context, rootNavigator: true).push<void>(
                         MaterialPageRoute<void>(
                             builder: (_) => CampaignDraftPage(
                                 id: item.id, existing: item)));
