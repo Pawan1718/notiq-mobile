@@ -102,6 +102,27 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     useTemplate = false; uploadedAttachment = null;
     checked = null; checkedSignature = null;
   }
+  // New WhatsApp campaigns use the configured default sender, not a UI choice.
+  Map<String,dynamic>? get automaticSender {
+    final source = ref.read(campaignProvidersProvider);
+    if (source.isLoading || source.hasError) return null;
+    final options = (source.valueOrNull ?? []).where((entry) =>
+        number(entry['id']) > 0 && isCloudSender(entry)).toList();
+    final original = optional(provider);
+    if (original != null && !isNewCampaign) {
+      return options.where((entry) => number(entry['id']) == original).firstOrNull;
+    }
+    final defaults = options.where((entry) => entry['isDefaultSender'] == true).toList();
+    if (defaults.length == 1) return defaults.single;
+    if (defaults.isEmpty && options.length == 1) return options.single;
+    return null;
+  }
+  int? get effectiveSenderId => approvedOnly
+      ? (automaticSender == null ? null : number(automaticSender!['id']))
+      : optional(provider);
+  bool get currentMetaSelection => metaTemplate != null && metaBridge != null &&
+      effectiveSenderId != null && number(metaTemplate!['providerSettingId']) == effectiveSenderId;
+
   bool isCloudSender(Map<String,dynamic> entry) =>
     campaignChannelNumber(entry['channel']) == 4 &&
     ['4','whatsappcloud'].contains('${entry['providerType']}'.toLowerCase()) &&
@@ -207,8 +228,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     }
     final selected = approvedOnly ? metaBridge : useTemplate ? ref.read(campaignTemplatesProvider).valueOrNull?.where((t) => number(t['id']) == optional(template)).firstOrNull : null;
     if (approvedOnly) {
-      if (optional(provider) == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any((entry) => number(entry['id']) == optional(provider) && isCloudSender(entry))) throw StateError('Choose a configured WhatsApp sender.');
-      if (metaTemplate == null || metaBridge == null || optional(template) == null || number(metaTemplate!['providerSettingId']) != optional(provider) || metaBlocker(metaTemplate!).isNotEmpty) throw StateError('Choose an approved WhatsApp template for this sender.');
+      if (effectiveSenderId == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any((entry) => number(entry['id']) == effectiveSenderId && isCloudSender(entry))) throw StateError('Configure an active default WhatsApp sender in Settings.');
+      if (metaTemplate == null || metaBridge == null || optional(template) == null || number(metaTemplate!['providerSettingId']) != effectiveSenderId || metaBlocker(metaTemplate!).isNotEmpty) throw StateError('Choose an approved WhatsApp template for this sender.');
       if (preparingMeta || uploading) throw StateError('Wait for template preparation or media upload.');
       if (requiresHeaderMedia && uploadedAttachment == null) throw StateError('Upload the required template header media.');
     } else if (useTemplate && selected == null) { throw StateError('Choose an available template.'); }
@@ -235,7 +256,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     final recipients = parsed?.recipients ?? <Map<String,dynamic>>[];
     if (scheduleValidation != null) throw StateError(scheduleValidation!);
     return {'campaignName': name.text.trim(), 'channel': channel, 'audienceType': audience,
-      'providerSettingId': optional(provider), 'contactGroupId': audience == 3 ? optional(group) : null,
+      'providerSettingId': effectiveSenderId, 'contactGroupId': audience == 3 ? optional(group) : null,
       'templateId': approvedOnly || useTemplate ? optional(template) : null,
       'subject': approvedOnly ? '' : selected?['subject'] ?? subject.text.trim(), 'body': selected?['body'] ?? body.text.trim(),
       'recipients': recipients, 'hasAttachment': approvedOnly ? uploadedAttachment != null : selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
@@ -256,15 +277,16 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
   Future<void> sendTestMessage() async {
     if (composerBusy || !approvedOnly) return;
+    final senderAtStart = effectiveSenderId;
     final destination = testNumber.text.trim().replaceAll(RegExp(r'[\s().-]'), '');
     if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(destination)) {
       setState(() => testFeedback = 'Enter a valid WhatsApp number with country code.');
       return;
     }
-    if (optional(provider) == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any(
-        (entry) => number(entry['id']) == optional(provider) && isCloudSender(entry)) ||
+    if (effectiveSenderId == null || !(ref.read(campaignProvidersProvider).valueOrNull ?? []).any(
+        (entry) => number(entry['id']) == effectiveSenderId && isCloudSender(entry)) ||
         metaTemplate == null || metaBridge == null || optional(template) == null ||
-        number(metaTemplate!['providerSettingId']) != optional(provider) || metaBlocker(metaTemplate!).isNotEmpty) {
+        number(metaTemplate!['providerSettingId']) != effectiveSenderId || metaBlocker(metaTemplate!).isNotEmpty) {
       setState(() => testFeedback = 'Choose an approved template and its configured WhatsApp sender.');
       return;
     }
@@ -283,8 +305,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         ],
       ));
       if (accepted != true || !mounted) return;
+      if (effectiveSenderId != senderAtStart || !currentMetaSelection || metaBlocker(metaTemplate!).isNotEmpty) {
+        throw StateError('WhatsApp sender or template changed. Select a template again.');
+      }
       final result = await ref.read(campaignRepositoryProvider).queueTestMessage({
-        'channel': 4, 'providerSettingId': optional(provider), 'templateId': optional(template),
+        'channel': 4, 'providerSettingId': effectiveSenderId, 'templateId': optional(template),
         'recipientName': 'Campaign test', 'recipientAddress': destination,
         'subject': '', 'body': metaBridge!['body'] ?? '',
         'hasAttachment': uploadedAttachment != null,
@@ -485,7 +510,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             )),
           ],
           onChanged: composerBusy ? null : (value) =>
-              setState(() { if (label == 'Provider' && approvedOnly && optional(provider) != value) clearMetaSelection(); controller.text = value?.toString() ?? ''; error = null; if (label == 'Contact group') { audiencePage = 1; checked = null; checkedSignature = null; } }),
+              setState(() { if (label == 'Provider' && approvedOnly && effectiveSenderId != value) clearMetaSelection(); controller.text = value?.toString() ?? ''; error = null; if (label == 'Contact group') { audiencePage = 1; checked = null; checkedSignature = null; } }),
         );
       },
     );
@@ -550,18 +575,18 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> _chooseApprovedTemplate() async {
-    final sender = optional(provider);
+    final sender = effectiveSenderId;
     if (sender == null || composerBusy) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final chosen = await showModalBottomSheet<Map<String,dynamic>>(
       context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true,
       builder: (_) => _ApprovedTemplatePicker(repository: ref.read(campaignRepositoryProvider), providerId: sender, blocker: metaBlocker),
     );
-    if (!mounted || chosen == null || optional(provider) != sender || composerBusy) return;
+    if (!mounted || chosen == null || effectiveSenderId != sender || composerBusy) return;
     setState(() { clearMetaSelection(); preparingMeta = true; error = null; });
     try {
       final bridge = await ref.read(campaignRepositoryProvider).prepareMetaTemplate(number(chosen['id']));
-      if (!mounted || optional(provider) != sender) return;
+      if (!mounted || effectiveSenderId != sender) return;
       if (number(bridge['communicationTemplateId']) <= 0 || number(bridge['metaTemplateId']) != number(chosen['id'])) throw StateError('Template preparation did not return a valid mapping.');
       setState(() { metaTemplate = chosen; metaBridge = bridge; template.text = '${bridge['communicationTemplateId']}'; useTemplate = true; });
     } catch (e) {
@@ -570,14 +595,17 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Widget _approvedMessage(ThemeData theme) {
-    final selected = metaTemplate;
+    final selected = currentMetaSelection ? metaTemplate : null;
     final text = '${metaBridge?['body'] ?? ''}';
     final variables = RegExp(r'\{\{\s*([^{}]+?)\s*\}\}').allMatches(text).map((m) => m.group(1)!).toSet();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      OutlinedButton.icon(onPressed: composerBusy || optional(provider) == null ? null : _chooseApprovedTemplate,
+      OutlinedButton.icon(onPressed: composerBusy || effectiveSenderId == null ? null : _chooseApprovedTemplate,
         icon: const Icon(Icons.article_outlined),
-        label: Text(selected == null ? 'Choose approved template' : 'Change template')),
-      if (optional(provider) == null) Text('Select a WhatsApp sender first.', style: theme.textTheme.bodySmall),
+        label: Text(selected == null ? 'Choose template' : 'Change template')),
+      if (effectiveSenderId == null && !ref.watch(campaignProvidersProvider).isLoading)
+        Text('Set an active default WhatsApp sender in Settings.', style: theme.textTheme.bodySmall),
+      if (metaTemplate != null && !currentMetaSelection)
+        Text('Sender changed. Choose a template again.', style: theme.textTheme.bodySmall),
       if (preparingMeta) const LinearProgressIndicator(),
       if (selected != null) ...[
         const SizedBox(height: 10),
@@ -950,6 +978,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Widget build(BuildContext context) {
     ref.watch(campaignTemplatesProvider);
     final tenantZone = ref.watch(campaignTimeZoneProvider);
+    final senders = ref.watch(campaignProvidersProvider);
     final theme = Theme.of(context);
     final busy = composerBusy;
     bool currentPreflight = false;
@@ -967,10 +996,10 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
           children: [
-            _section('Campaign details', [
+            _section(approvedOnly ? 'Campaign name' : 'Campaign details', [
               TextField(controller: name, onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(labelText: 'Campaign name')),
-              const SizedBox(height: 12),
+                decoration: InputDecoration(isDense: true, labelText: approvedOnly ? null : 'Campaign name', hintText: 'Campaign name')),
+              if (!approvedOnly) const SizedBox(height: 8),
               if (!isNewCampaign) ...[
                 DropdownButtonFormField<int>(
                   initialValue: channel,
@@ -987,23 +1016,31 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 ),
                 const SizedBox(height: 12),
               ],
-              lookupField(label: 'Provider', controller: provider,
-                source: ref.watch(campaignProvidersProvider), requiredValue: approvedOnly),
+              if (!approvedOnly) lookupField(label: 'Provider', controller: provider,
+                source: senders),
             ]),
-            const Divider(height: 20),
-            _section('Audience', _audienceSection(busy)),
-            const SizedBox(height: 12),
-            _section('Message', [_messageSection(theme)]),
             if (approvedOnly) ...[
-              const SizedBox(height: 12),
-              _section('WhatsApp preview', [CampaignWhatsAppPreview(
-                key: ValueKey(metaTemplate?['id']), template: metaTemplate, bridge: metaBridge,
-                attachment: uploadedAttachment, imageBytes: previewImageBytes,
-                senderName: '${(ref.watch(campaignProvidersProvider).valueOrNull ?? []).where((entry) => number(entry['id']) == optional(provider)).firstOrNull?['displayName'] ?? ''}',
-              )]),
+              const SizedBox(height: 8),
+              if (senders.isLoading) const LinearProgressIndicator(),
+              if (senders.hasError) Row(children: [
+                const Expanded(child: Text('Could not load WhatsApp configuration.')),
+                TextButton(onPressed: busy ? null : () => ref.invalidate(campaignProvidersProvider), child: const Text('Retry')),
+              ]),
+              CampaignWhatsAppPreview(
+                key: ValueKey(currentMetaSelection ? metaTemplate?['id'] : null),
+                template: currentMetaSelection ? metaTemplate : null,
+                bridge: currentMetaSelection ? metaBridge : null,
+                attachment: currentMetaSelection ? uploadedAttachment : null,
+                imageBytes: currentMetaSelection ? previewImageBytes : null,
+                senderName: '${automaticSender?['senderName'] ?? ''}',
+              ),
             ],
-            const SizedBox(height: 12),
-            _section('Sending', [
+            const Divider(height: 24),
+            _section('Audience', _audienceSection(busy)),
+            const Divider(height: 24),
+            _section(approvedOnly ? 'Template' : 'Message', [_messageSection(theme)]),
+            const Divider(height: 24),
+            _section('Schedule', [
               Wrap(spacing: 8, runSpacing: 8, children: [
                 ChoiceChip(label: const Text('Send now'), selected: scheduledAt == null,
                    onSelected: busy ? null : (selected) { if (selected) setState(() { scheduledAt = null; invalidateSchedule(); }); }),
@@ -1062,6 +1099,10 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                       child: Text(testFeedback!, style: theme.textTheme.bodySmall)),
                     const Divider(height: 24),
                   ],
+                  if (approvedOnly) ...[
+                    SizedBox(width: double.infinity, child: OutlinedButton(onPressed: busy ? null : preflight, child: const Text('Check recipient eligibility'))),
+                    const SizedBox(height: 8),
+                  ],
                   Row(children: [
                     Expanded(child: Text('Advanced scheduling', style: theme.textTheme.titleSmall)),
                     if (scheduledAt != null && !preservedSchedule && customScheduleOptions)
@@ -1096,9 +1137,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
               ),
             ),
             const SizedBox(height: 12),
-            _section('Review', [
-              _summaryRow('Audience', audience == 2 ? 'All contacts' : audience == 1 ? 'Pasted numbers' : audience == 4 ? csvName : 'Contact group'),
-              _summaryRow('Message', approvedOnly ? '${metaTemplate?['name'] ?? 'Not selected'}' : useTemplate ? 'Template' : 'Custom message'),
+            if (checked != null || !approvedOnly) _section('Eligibility', [
               OutlinedButton(onPressed: busy ? null : preflight, child: const Text('Check recipient eligibility')),
                if (currentPreflight) ...[
                  const SizedBox(height: 8),
@@ -1115,7 +1154,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
               ] else if (checked != null)
                 Text('Campaign changed. Check eligibility again.', style: theme.textTheme.bodySmall),
               const SizedBox(height: 8),
-              Text('Saving a draft does not send messages.', style: theme.textTheme.bodySmall),
+              Text('Eligibility is rechecked before sending.', style: theme.textTheme.bodySmall),
             ]),
             if (error != null) ...[
               const SizedBox(height: 12),
