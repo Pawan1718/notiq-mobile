@@ -255,32 +255,87 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     finally { if (mounted) setState(() => saving = false); }
   }
 
+  String _audienceName() {
+    if (audience == 2) return 'All contacts';
+    if (audience == 1) return 'Pasted numbers';
+    if (audience == 4) return csvName;
+    return '${ref.read(campaignGroupsProvider).valueOrNull?.where((g) => number(g['id']) == optional(group)).firstOrNull?['name'] ?? 'Contact group'}';
+  }
+
+  String _effectiveSendLabel(Map<String,dynamic> readiness) {
+    if (scheduledAt == null) return 'Send now';
+    final utc = DateTime.tryParse('${readiness['scheduledAtUtc'] ?? ''}')?.toUtc();
+    if (utc == null) return 'Schedule not confirmed';
+    return '${DateFormat('dd MMM yyyy, HH:mm').format(utc)} UTC';
+  }
+
   Future<void> save({bool launch = false}) async {
     if (composerBusy) return;
     setState(() { saving = true; error = null; });
     try {
       final value = request();
-      if (launch) {
-        if (checked?['readyToSend'] != true || checkedSignature != jsonEncode(value)) throw StateError('Run preflight again before launching this version.');
-        final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-          title: Text(scheduledAt == null ? 'Launch campaign?' : 'Schedule campaign?'),
-          content: Text('Ready recipients: ${checked?['readyRecipients'] ?? 0}. Confirm to submit this campaign.'),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx,false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx,true), child: const Text('Confirm'))]));
-        if (accepted != true || !mounted) return;
-        if (jsonEncode(request()) != checkedSignature) throw StateError('Campaign changed. Run preflight again.');
-      }
+      final signature = jsonEncode(value);
       final repo = ref.read(campaignRepositoryProvider);
-      if (launch && widget.id == null) { await repo.launch(value); }
-      else {
+      if (launch) {
+        setState(() { checked = null; checkedSignature = null; });
+        final readiness = await repo.preflight(value);
+        if (!mounted) return;
+        setState(() { checked = readiness; checkedSignature = signature; });
+        if (readiness['readyToSend'] != true) {
+          final blockers = (readiness['blockers'] as List? ?? []).map((v) => '$v').join('\n');
+          setState(() => error = blockers.isEmpty ? 'Campaign is not ready to send.' : blockers);
+          return;
+        }
+        if (scheduledAt != null && DateTime.tryParse('${readiness['scheduledAtUtc'] ?? ''}') == null) {
+          throw StateError('Server did not confirm the scheduled time.');
+        }
+        final accepted = await showDialog<bool>(context: context, barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: Text(scheduledAt == null ? 'Send campaign?' : 'Schedule campaign?'),
+            content: SingleChildScrollView(child: Column(
+              mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name.text.trim(), style: Theme.of(ctx).textTheme.titleMedium),
+                const SizedBox(height: 10),
+                Text('Audience: ${_audienceName()}'),
+                Text('Template: ${metaTemplate?['name'] ?? (useTemplate ? 'Saved template' : 'Custom message')}'),
+                const SizedBox(height: 10),
+                Text('Ready: ${readiness['readyRecipients'] ?? 0} · Excluded: ${readiness['blockedRecipients'] ?? 0}'),
+                const SizedBox(height: 8),
+                Text(_effectiveSendLabel(readiness)),
+                if (scheduledAt != null && !preservedSchedule)
+                  Text('Requested: ${DateFormat('dd MMM yyyy, HH:mm').format(scheduledAt!)} ($effectiveZone)'),
+                const SizedBox(height: 8),
+                const Text('Only eligible recipients will be queued.'),
+              ])),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx,false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx,true),
+                child: Text(scheduledAt == null ? 'Confirm send' : 'Confirm schedule'))]));
+        if (accepted != true || !mounted) return;
+        if (jsonEncode(request()) != signature) throw StateError('Campaign changed. Review and confirm again.');
+        final latest = await repo.preflight(value);
+        if (!mounted) return;
+        setState(() { checked = latest; checkedSignature = signature; });
+        if (latest['readyToSend'] != true ||
+            latest['totalRecipients'] != readiness['totalRecipients'] ||
+            latest['readyRecipients'] != readiness['readyRecipients'] ||
+            latest['blockedRecipients'] != readiness['blockedRecipients'] ||
+            latest['scheduledAtUtc'] != readiness['scheduledAtUtc'] ||
+            latest['recipientPreviewTruncated'] != readiness['recipientPreviewTruncated'] ||
+            jsonEncode(latest['recipientPreview']) != jsonEncode(readiness['recipientPreview'])) {
+          throw StateError('Campaign readiness changed. Review and confirm again.');
+        }
+      }
+      if (launch && widget.id == null) {
+        await repo.launch(value);
+      } else {
         final payload = await draftPayload(value);
         if (!mounted) return;
         await repo.saveDraft(payload, id: widget.id);
-        if (launch && widget.id != null) await repo.action(widget.id!, 'draft/publish');
+        if (launch && widget.id != null && mounted) await repo.action(widget.id!, 'draft/publish');
       }
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) setState(() { error = '$e'; if (launch) { checked = null; checkedSignature = null; } });
+      if (mounted) setState(() { error = '$e'; });
     } finally { if (mounted) setState(() => saving = false); }
   }
 
@@ -903,7 +958,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             Expanded(child: OutlinedButton(onPressed: busy ? null : () => save(), child: const Text('Save draft'))),
             const SizedBox(width: 8),
             Expanded(child: FilledButton(
-              onPressed: busy || !currentPreflight || checked?['readyToSend'] != true ? null : () => save(launch: true),
+              onPressed: busy ? null : () => save(launch: true),
               child: Text(scheduledAt == null ? 'Send campaign' : 'Schedule'))),
           ]),
         ]),
