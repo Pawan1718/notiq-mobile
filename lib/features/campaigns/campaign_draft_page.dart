@@ -109,6 +109,29 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   bool saving = false;
   bool get isNewCampaign => widget.id == null && widget.seed == null && widget.existing == null;
   DateTime? scheduledAt;
+  bool scheduleChanged = false;
+  bool get preservedSchedule => widget.id != null && !scheduleChanged &&
+      initial['scheduledAtUtc'] != null && scheduledAt != null;
+  String get effectiveZone => zone.text.trim().isNotEmpty
+      ? zone.text.trim() : (ref.read(campaignTimeZoneProvider).valueOrNull ?? '');
+  void invalidateSchedule() {
+    scheduleChanged = true;
+    scheduleResult = null; scheduleSignature = null;
+    checked = null; checkedSignature = null; error = null;
+  }
+  String? get scheduleValidation {
+    if (scheduledAt == null || preservedSchedule) return null;
+    if (effectiveZone.isEmpty) return 'Choose a time zone or retry tenant settings.';
+    final minutes = int.tryParse(lead.text);
+    if (minutes == null || minutes < 0 || minutes > 1440) return 'Minimum lead must be 0–1440 minutes.';
+    final start = quietStart.text.trim(), end = quietEnd.text.trim();
+    final clock = RegExp(r'^(?:[01][0-9]|2[0-3]):[0-5][0-9]$');
+    if (start.isEmpty != end.isEmpty || (start.isNotEmpty && (!clock.hasMatch(start) || !clock.hasMatch(end)))) {
+      return 'Enter both quiet-hours times as HH:mm, or leave both blank.';
+    }
+    if (start.isNotEmpty && start == end) return 'Quiet-hours start and end must differ.';
+    return null;
+  }
   String? error;
   @override
   void initState() {
@@ -155,9 +178,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   int? optional(TextEditingController v) => int.tryParse(v.text.trim());
-  Map<String,dynamic>? get advanced => scheduledAt == null ? null : {
+  Map<String,dynamic>? get advanced => scheduledAt == null || preservedSchedule ? null : {
     'localScheduledAt': DateFormat("yyyy-MM-dd'T'HH:mm").format(scheduledAt!),
-    'timeZoneId': zone.text.trim(), 'quietHoursStartLocal': quietStart.text.trim().isEmpty ? null : quietStart.text.trim(),
+    'timeZoneId': effectiveZone, 'quietHoursStartLocal': quietStart.text.trim().isEmpty ? null : quietStart.text.trim(),
     'quietHoursEndLocal': quietEnd.text.trim().isEmpty ? null : quietEnd.text.trim(),
     'shiftOutOfQuietHours': shiftQuiet, 'minimumLeadMinutes': int.tryParse(lead.text),
   };
@@ -188,7 +211,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       throw StateError('Enter 1–10,000 valid recipients. WhatsApp numbers must include +country code.');
     }
     final recipients = parsed?.recipients ?? <Map<String,dynamic>>[];
-    if (scheduledAt != null && (zone.text.trim().isEmpty || int.tryParse(lead.text) == null || int.parse(lead.text) < 0 || int.parse(lead.text) > 1440)) throw StateError('Enter a valid time zone and minimum lead (0–1440 minutes).');
+    if (scheduleValidation != null) throw StateError(scheduleValidation!);
     return {'campaignName': name.text.trim(), 'channel': channel, 'audienceType': audience,
       'providerSettingId': optional(provider), 'contactGroupId': audience == 3 ? optional(group) : null,
       'templateId': approvedOnly || useTemplate ? optional(template) : null,
@@ -196,20 +219,22 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       'recipients': recipients, 'hasAttachment': approvedOnly ? uploadedAttachment != null : selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
       for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: effectiveAttachment?[key] ?? (key == 'attachmentSize' ? null : ''),
       'whatsAppCommerce': approvedOnly ? null : initial['whatsAppCommerce'], 'previewOnly': false,
-      'scheduledAt': null, 'advancedSchedule': advanced};
+      'scheduledAt': preservedSchedule ? initial['scheduledAtUtc'] : null, 'advancedSchedule': advanced};
   }
   Future<Map<String,dynamic>> draftPayload(Map<String,dynamic> value) async {
     final payload = Map<String,dynamic>.from(value);
     final schedule = payload.remove('advancedSchedule');
-    payload.remove('previewOnly'); payload.remove('scheduledAt');
-    payload['scheduledAtUtc'] = schedule == null ? null :
+    payload.remove('previewOnly');
+    final originalSchedule = payload.remove('scheduledAt');
+    payload['scheduledAtUtc'] = schedule == null ? originalSchedule :
       (await ref.read(campaignRepositoryProvider).schedulePreview(objectMap(schedule)))['resolvedScheduledAtUtc'];
     if (schedule != null && payload['scheduledAtUtc'] == null) throw StateError('Schedule not confirmed');
     return payload;
   }
 
   Future<void> previewSchedule() async {
-    if (saving || uploading || advanced == null) return;
+    if (composerBusy || advanced == null) return;
+    if (scheduleValidation != null) { setState(() => error = scheduleValidation); return; }
     final value = advanced!;
     setState(() { saving = true; error = null; scheduleResult = null; });
     try {
@@ -260,12 +285,17 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> chooseSchedule() async {
+    if (composerBusy) return;
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final first = today.subtract(const Duration(days: 1));
+    final last = today.add(const Duration(days: 366));
+    final candidate = scheduledAt ?? now;
     final date = await showDatePicker(
       context: context,
-      initialDate: scheduledAt?.isAfter(now) == true ? scheduledAt! : now,
-      firstDate: DateTime(now.year, now.month, now.day),
-      lastDate: now.add(const Duration(days: 730)),
+      initialDate: candidate.isBefore(first) || candidate.isAfter(last) ? today : candidate,
+      firstDate: first,
+      lastDate: last,
     );
     if (date == null || !mounted) return;
     final time = await showTimePicker(
@@ -274,7 +304,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     );
     if (time == null || !mounted) return;
     final selected = DateTime(date.year, date.month, date.day, time.hour, time.minute);
-    setState(() { scheduledAt = selected; error = null; });
+    setState(() { scheduledAt = selected; invalidateSchedule(); });
   }
 
   Widget lookupField({
@@ -751,6 +781,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   @override
   Widget build(BuildContext context) {
     ref.watch(campaignTemplatesProvider);
+    final tenantZone = ref.watch(campaignTimeZoneProvider);
     final theme = Theme.of(context);
     final busy = composerBusy;
     bool currentPreflight = false;
@@ -803,7 +834,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             _section('Sending', [
               Wrap(spacing: 8, runSpacing: 8, children: [
                 ChoiceChip(label: const Text('Send now'), selected: scheduledAt == null,
-                  onSelected: busy ? null : (selected) { if (selected) setState(() { scheduledAt = null; error = null; }); }),
+                   onSelected: busy ? null : (selected) { if (selected) setState(() { scheduledAt = null; invalidateSchedule(); }); }),
                 ChoiceChip(label: const Text('Schedule'), selected: scheduledAt != null,
                   onSelected: busy ? null : (selected) { if (selected) chooseSchedule(); }),
               ]),
@@ -811,23 +842,32 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.event_outlined),
                   title: Text(DateFormat('dd MMM yyyy, hh:mm a').format(scheduledAt!)),
                   trailing: const Icon(Icons.edit_calendar_outlined), onTap: busy ? null : chooseSchedule),
-                TextField(controller: zone, onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'Time zone', hintText: 'Asia/Kolkata')),
+                if (preservedSchedule)
+                  Text('Existing schedule preserved (device local time). Choose a new date to reschedule.', style: theme.textTheme.bodySmall)
+                else ...[
+                  Text('Time zone: ${effectiveZone.isEmpty ? 'Not configured' : effectiveZone}', style: theme.textTheme.bodySmall),
+                  if (tenantZone.isLoading && zone.text.isEmpty) const LinearProgressIndicator(),
+                  if (tenantZone.hasError && zone.text.isEmpty) TextButton(
+                    onPressed: busy ? null : () => ref.invalidate(campaignTimeZoneProvider),
+                    child: const Text('Retry time zone settings')),
+                  TextField(controller: zone, onChanged: (_) => setState(invalidateSchedule),
+                    decoration: const InputDecoration(labelText: 'Time zone override (optional)', hintText: 'Asia/Kolkata')),
+                ],
                 const SizedBox(height: 8),
-                ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Advanced scheduling'), children: [
-                  TextField(controller: quietStart, onChanged: (_) => setState(() {}),
+                if (!preservedSchedule) ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Advanced scheduling'), children: [
+                  TextField(controller: quietStart, onChanged: (_) => setState(invalidateSchedule),
                     decoration: const InputDecoration(labelText: 'Quiet hours start (HH:mm)')),
                   const SizedBox(height: 8),
-                  TextField(controller: quietEnd, onChanged: (_) => setState(() {}),
+                  TextField(controller: quietEnd, onChanged: (_) => setState(invalidateSchedule),
                     decoration: const InputDecoration(labelText: 'Quiet hours end (HH:mm)')),
                   SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Shift outside quiet hours'),
-                    value: shiftQuiet, onChanged: busy ? null : (v) => setState(() => shiftQuiet = v)),
-                  TextField(controller: lead, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number,
+                    value: shiftQuiet, onChanged: busy ? null : (v) => setState(() { shiftQuiet = v; invalidateSchedule(); })),
+                  TextField(controller: lead, onChanged: (_) => setState(invalidateSchedule), keyboardType: TextInputType.number,
                     decoration: const InputDecoration(labelText: 'Minimum lead minutes')),
                 ]),
-                OutlinedButton(onPressed: busy ? null : previewSchedule, child: const Text('Check schedule')),
+                if (!preservedSchedule) OutlinedButton(onPressed: busy ? null : previewSchedule, child: const Text('Check schedule')),
                 if (scheduleResult != null && scheduleSignature == jsonEncode(advanced))
-                  Text('Effective schedule: ${scheduleResult!['resolvedScheduledAtUtc']}'),
+                  Text('Effective schedule: ${scheduleResult!['resolvedLocalAt']} · ${scheduleResult!['timeZoneId']}\nUTC: ${scheduleResult!['resolvedScheduledAtUtc']}${scheduleResult!['adjustedForQuietHours'] == true ? '\nAdjusted for quiet hours' : ''}'),
               ],
             ]),
             const SizedBox(height: 12),
