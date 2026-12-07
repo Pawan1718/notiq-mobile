@@ -76,8 +76,9 @@ Uri? _safeVideoUri(Object? value) {
 
 class CampaignWhatsAppPreview extends StatefulWidget {
   const CampaignWhatsAppPreview({super.key, required this.template, required this.bridge,
-    required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate});
-  final VoidCallback? onChooseTemplate;
+    required this.attachment, required this.senderName, this.imageBytes, this.onChooseTemplate, this.onChooseMedia, this.onRemoveMedia, this.embedded = false});
+  final VoidCallback? onChooseTemplate, onChooseMedia, onRemoveMedia;
+  final bool embedded;
   final Map<String, dynamic>? template, bridge, attachment;
   final String senderName;
   final Uint8List? imageBytes;
@@ -118,12 +119,12 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
 
       Container(
         decoration: BoxDecoration(
-          color: dark ? const Color(0xff0b141a) : const Color(0xffece5dd),
+          color: widget.embedded ? Colors.transparent : dark ? const Color(0xff0b141a) : const Color(0xffece5dd),
           borderRadius: BorderRadius.circular(12),
         ),
-        padding: const EdgeInsets.all(10),
+        padding: EdgeInsets.all(widget.embedded ? 0 : 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Container(
+          if (!widget.embedded) Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(color: bubble, borderRadius: BorderRadius.circular(8)),
             child: Row(children: [
@@ -139,9 +140,15 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
           ),
           const SizedBox(height: 8),
           if (!selected)
-            Center(child: TextButton.icon(onPressed: widget.onChooseTemplate,
-              icon: Icon(Icons.add_comment_outlined, size: 18, color: muted),
-              label: Text('Choose template to preview', style: TextStyle(color: muted, fontSize: 12))))
+            Align(alignment: Alignment.centerLeft, child: Material(
+              color: bubble, borderRadius: BorderRadius.circular(12),
+              child: InkWell(borderRadius: BorderRadius.circular(12), onTap: widget.onChooseTemplate,
+                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 36),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.add_comment_outlined, size: 28, color: muted),
+                    const SizedBox(height: 8),
+                    Text('Choose a template', style: TextStyle(color: foreground, fontWeight: FontWeight.w600)),
+                  ]))))))
           else
             Align(alignment: Alignment.centerLeft, child: FractionallySizedBox(widthFactor: .94,
               child: Container(
@@ -151,8 +158,14 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
                   bottomLeft: Radius.circular(12), bottomRight: Radius.circular(12))),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (['IMAGE','VIDEO','DOCUMENT'].contains(format))
-                    Padding(padding: const EdgeInsets.all(5), child: _media(format, foreground, muted, separator)),
-                  Padding(padding: const EdgeInsets.all(12), child: Column(
+                    Padding(padding: const EdgeInsets.all(5), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      GestureDetector(onTap: widget.attachment == null || format != 'VIDEO' ? widget.onChooseMedia : null, child: _media(format, foreground, muted, separator)),
+                      if (widget.onChooseMedia != null) Wrap(alignment: WrapAlignment.end, children: [
+                        TextButton.icon(onPressed: widget.onChooseMedia, icon: const Icon(Icons.edit_outlined, size: 16), label: Text(widget.attachment == null ? 'Add media' : 'Replace')),
+                        if (widget.attachment != null && widget.onRemoveMedia != null) IconButton(tooltip: 'Remove media', onPressed: widget.onRemoveMedia, icon: const Icon(Icons.close, size: 18)),
+                      ]),
+                    ])),
+                  GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onChooseTemplate, child: Padding(padding: const EdgeInsets.all(12), child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start, children: [
                       if (format == 'TEXT' && displayHeader.isNotEmpty) ...[
                         Text.rich(_formatted(displayHeader, TextStyle(color: foreground, fontSize: 14, fontWeight: FontWeight.w700))),
@@ -166,7 +179,7 @@ class _CampaignWhatsAppPreviewState extends State<CampaignWhatsAppPreview> {
                       const SizedBox(height: 4),
                       Align(alignment: Alignment.centerRight, child: Text('Preview only', style: TextStyle(fontSize: 10, color: muted))),
                     ],
-                  )),
+                  ))),
                   for (final button in buttons) Container(
                     decoration: BoxDecoration(border: Border(top: BorderSide(color: separator))),
                     padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
