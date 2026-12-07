@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'campaign_whatsapp_preview.dart';
+import 'campaign_parameter_values.dart';
 import '../../core/theme/notiq_theme.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -45,6 +46,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     on FormatException { return null; }
   }
   void changeAudience(int value) => _updateComposer(() {
+    if (audience != value) parameterBindings.clear();
     audience = value; reviewAudience = false; audiencePage = 1; importedConsentConfirmed = false;
     checked = null; checkedSignature = null; error = null;
   });
@@ -82,6 +84,15 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   bool useTemplate = false;
   bool preparingMeta = false;
   Map<String,dynamic>? metaTemplate, metaBridge;
+  final parameterBindings = <String, CampaignParameterValue>{};
+  bool get canEditParameters => approvedOnly && (audience == 1 || audience == 4);
+  Set<String> get allowedParameters => campaignNamedVariables('${metaBridge?['body'] ?? ''}');
+  Map<String, String> get parameterPreview {
+    if (!canEditParameters || parameterBindings.isEmpty) return const {};
+    final recipient = importedAudience?.recipients.firstOrNull;
+    if (recipient == null) return const {};
+    return campaignParameterTokens(recipient, parameterBindings, allowedParameters);
+  }
   Uint8List? previewImageBytes;
   bool get approvedOnly => channel == 4 && widget.id == null;
   String get headerFormat => '${metaBridge?['headerFormat'] ?? ''}'.toUpperCase();
@@ -99,6 +110,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     });
   }
   void clearMetaSelection() {
+    parameterBindings.clear();
     metaTemplate = null; metaBridge = null; previewImageBytes = null; template.clear();
     useTemplate = false; uploadedAttachment = null;
     checked = null; checkedSignature = null;
@@ -256,6 +268,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       throw StateError('Confirm that imported WhatsApp recipients have opted in.');
     }
     final recipients = parsed?.recipients ?? <Map<String,dynamic>>[];
+    if (canEditParameters && parameterBindings.isNotEmpty) {
+      for (final recipient in recipients) {
+        recipient['tokens'] = campaignParameterTokens(recipient, parameterBindings, allowedParameters);
+      }
+    }
     if (scheduleValidation != null) throw StateError(scheduleValidation!);
     return {'campaignName': name.text.trim(), 'channel': channel, 'audienceType': audience,
       'providerSettingId': effectiveSenderId, 'contactGroupId': audience == 3 ? optional(group) : null,
@@ -319,7 +336,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
           key: uploadedAttachment?[key] ?? (key == 'attachmentSize' ? null : ''),
         'entityName': null, 'entityId': null, 'scheduledAtUtc': null,
         'whatsAppFlowId': null, 'whatsAppFlowCta': 'Open', 'whatsAppFlowAction': 'navigate',
-        'whatsAppFlowScreen': '', 'whatsAppCommerce': null, 'tokens': <String,String>{},
+        'whatsAppFlowScreen': '', 'whatsAppCommerce': null,
+        'tokens': canEditParameters ? campaignParameterTokens({'name': 'Campaign test', 'mobileNumber': destination, 'whatsAppNumber': destination}, parameterBindings, allowedParameters) : <String,String>{},
       });
       if (mounted) _updateComposer(() => testFeedback = 'Test queued for $destination. Log #${result['id'] ?? '—'}. Delivery is not yet confirmed.');
     } catch (e) {
@@ -546,7 +564,6 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       final size = file.size;
       final ext = file.name.split('.').last.toLowerCase();
       if (!extensions.contains(ext)) throw const FormatException('File type does not match the template header.');
-      if (approvedOnly) _updateComposer(() { uploadedAttachment = null; previewImageBytes = null; checked = null; checkedSignature = null; });
       final limit = targetChannel == 4 && ['jpg','jpeg','png'].contains(ext) ? 5 : targetChannel == 4 && ['mp4','mp3','ogg'].contains(ext) ? 16 : 24;
       if (size == 0 || size > limit * 1024 * 1024) {
         _updateComposer(() => error = 'File must be between 1 byte and $limit MB.');
@@ -1232,6 +1249,13 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     template: metaTemplate, bridge: metaBridge,
                     attachment: uploadedAttachment, imageBytes: previewImageBytes,
                     senderName: '${automaticSender?['senderName'] ?? ''}', embedded: true,
+                    loadAttributes: () => ref.read(campaignRepositoryProvider).personalizationCatalog(),
+                    editableParameters: canEditParameters ? allowedParameters : const <String>{},
+                    parameterBindings: Map.of(parameterBindings), parameterPreview: parameterPreview,
+                    onParametersChanged: canEditParameters && !busy ? (values) => _updateComposer(() {
+                      parameterBindings..clear()..addAll(values);
+                      checked = null; checkedSignature = null;
+                    }) : null,
                     onChooseTemplate: canChoose ? _chooseApprovedTemplate : null,
                     onChooseMedia: canChoose && requiresHeaderMedia ? _chooseAttachment : null,
                     onRemoveMedia: canChoose && requiresHeaderMedia ? () => _updateComposer(() {
