@@ -111,6 +111,29 @@ class CampaignRepository {
   Future<List<Map<String, dynamic>>> personalizationCatalog() =>
       lookup('/api/personalization/dynamic-fields/catalog');
 
+  // Existing tenant-scoped Meta APIs; never mutate the source template.
+  Future<Map<String, dynamic>> createActionTemplateVersion(Map<String,dynamic> payload) =>
+      request('/api/communication/whatsapp/meta-templates', payload);
+
+  Future<Map<String, dynamic>> refreshActionTemplateVersion(int id) =>
+      request('/api/communication/whatsapp/meta-templates/$id/refresh', {});
+
+  Future<List<Map<String, dynamic>>> publishedActionFlows(int providerId) async {
+    final flows = <Map<String, dynamic>>[];
+    for (var page = 1; page <= 40; page++) {
+      final query = Uri(queryParameters: {'providerSettingId': '$providerId', 'pageNumber': '$page', 'pageSize': '25'}).query;
+      final response = await _api.get<Map<String,dynamic>>('/api/communication/whatsapp/flows?$query', objectMap);
+      final data = response.data;
+      if (data == null) throw const FormatException('Flow list unavailable');
+      for (final item in (data['items'] as List? ?? []).map(objectMap)) {
+        if (number(item['id']) > 0 && number(item['providerSettingId']) == providerId &&
+            item['status'].toString().toUpperCase() == 'PUBLISHED') flows.add(item);
+      }
+      if (page >= number(data['totalPages'])) break;
+    }
+    return flows;
+  }
+
   Future<Map<String, dynamic>> prepareMetaTemplate(int id) =>
       request('/api/communication/whatsapp/meta-templates/$id/prepare-send', {});
 
