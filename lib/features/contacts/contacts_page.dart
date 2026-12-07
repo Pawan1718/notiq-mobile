@@ -326,8 +326,11 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
 }
 
 class ContactEditorPage extends ConsumerStatefulWidget {
-  const ContactEditorPage({super.key, this.id});
-  final int? id;
+  const ContactEditorPage({
+    super.key, this.id, this.initialName, this.initialWhatsApp, this.initialGroupId,
+  });
+  final int? id, initialGroupId;
+  final String? initialName, initialWhatsApp;
   @override
   ConsumerState<ContactEditorPage> createState() => _ContactEditorPageState();
 }
@@ -345,6 +348,16 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
   String? error;
   List<int> selectedGroups = [];
   List<int> selectedTags = [];
+  @override
+  void initState() {
+    super.initState();
+    if (widget.id != null) return;
+    name.text = widget.initialName ?? '';
+    firstName.text = widget.initialName ?? '';
+    whatsapp.text = widget.initialWhatsApp ?? '';
+    if (widget.initialGroupId case final int groupId) selectedGroups = [groupId];
+  }
+
   @override
   void dispose() {
     name.dispose();
@@ -546,9 +559,9 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
                                         ? true
                                         : detail?.valueOrNull?.active ?? true,
                                     'tagIds': selectedTags,
-                                    'groupIds': selectedGroups,
+                                    'groupIds': {...selectedGroups, if (widget.initialGroupId != null) widget.initialGroupId!}.toList(),
                                   }, id: widget.id);
-                                  if (context.mounted) Navigator.pop(context);
+                                  if (context.mounted) Navigator.pop(context, widget.initialGroupId == null ? null : true);
                                 } catch (e) {
                                   if (mounted) {
                                     setState(() => error = e.toString());
@@ -560,7 +573,7 @@ class _ContactEditorPageState extends ConsumerState<ContactEditorPage> {
                                 }
                               },
                         
-                            child: Text(saving ? 'Saving…' : 'Save contact'),
+                            child: Text(saving ? 'Saving…' : widget.initialGroupId == null ? 'Save contact' : 'Save contact & add'),
                           ),
                         ),
                       ]),

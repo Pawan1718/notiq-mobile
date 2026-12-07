@@ -21,6 +21,7 @@ import 'widgets/conversation_timeline.dart';
 import 'widgets/inbox_skeleton.dart';
 import 'widgets/message_composer.dart';
 import 'widgets/mint_mark.dart';
+import 'widgets/inbox_group_picker.dart';
 import 'widgets/inbox_contact_timeline.dart';
 import '../../core/auth/auth_controller.dart';
 import 'new_chat_page.dart';
@@ -362,6 +363,13 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
 
   final _actionsMenu = GlobalKey<PopupMenuButtonState<String>>();
   bool _showMoreActions = false;
+
+  Future<void> _addToGroup() async {
+    final item = currentConversation;
+    if (item == null) return;
+    final added = await showInboxGroupPicker(context, item);
+    if (mounted && added == true) _scheduleHistorySync(snapshot: true);
+  }
 
   Future<void> openDetails([InboxDetailsSection section = InboxDetailsSection.all]) async {
     final conversation = currentConversation;
@@ -872,6 +880,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                 case 'mode': openDetails(InboxDetailsSection.mode); break;
                 case 'assist': openAiAssist(); break;
                 case 'template': openApprovedTemplate(); break;
+                case 'labels': openDetails(InboxDetailsSection.tags); break;
+                case 'group': _addToGroup(); break;
                 case 'read': markRead(); break;
                 case 'pin':
                 case 'status': updateConversationAction(action); break;
@@ -905,6 +915,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                     PopupMenuItem(value: 'template',
                       enabled: !sending && !uploading && !dictating && !startingDictation && !_replyUnconfirmed,
                       child: const Text('Approved templates')),
+                  if (conversation?.canTag == true)
+                    const PopupMenuItem(value: 'labels', child: Text('Manage labels')),
+                  if (conversation != null && supported)
+                    const PopupMenuItem(value: 'group', child: Text('Add to group')),
                   const PopupMenuItem(value: 'refresh', child: Text('Refresh messages')),
                 ];
               }

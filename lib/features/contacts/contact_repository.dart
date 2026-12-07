@@ -87,12 +87,36 @@ class ContactRepository {
     final result = await api.mutate<int>('/api/communication/consents/bulk-update','POST',(v) => (v as num).toInt(),payload:{'consentIds':ids,'isAllowed':allowed,'reason':reason});
     if (result.data == null) throw StateError('Bulk consent not confirmed');
   }
+  Future<void> addToGroup(int contactId, int groupId) async {
+    final contact = await detail(contactId);
+    if (contact.groupIds.contains(groupId)) return;
+    await save({
+      'name': contact.name,
+      'firstName': contact.firstName,
+      'middleName': contact.middleName,
+      'lastName': contact.lastName,
+      'suffix': contact.suffix,
+      'notes': contact.notes,
+      'tags': contact.tags,
+      'mobileNumber': contact.mobile,
+      'whatsAppNumber': contact.whatsapp,
+      'email': contact.email,
+      'isSmsAllowed': contact.smsAllowed,
+      'isWhatsAppAllowed': contact.whatsappAllowed,
+      'isEmailAllowed': contact.emailAllowed,
+      'isActive': contact.active,
+      'tagIds': contact.tagIds,
+      'groupIds': [...contact.groupIds, groupId],
+    }, id: contactId);
+  }
+
   Future<void> save(Map<String, dynamic> payload, {int? id}) async {
-    await api.mutate<ContactItem>(
+    final result = await api.mutate<ContactItem>(
         id == null ? contactsPath : '$contactsPath/$id',
         id == null ? 'POST' : 'PUT',
         ContactItem.fromJson,
         payload: payload);
+    if (result.data == null) throw StateError('Contact save not confirmed');
   }
 }
 

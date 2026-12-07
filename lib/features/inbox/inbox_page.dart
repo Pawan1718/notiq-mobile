@@ -12,6 +12,8 @@ import 'inbox_repository.dart';
 import 'inbox_models.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 import 'conversation_page.dart';
+import 'inbox_details_sheet.dart';
+import 'widgets/inbox_group_picker.dart';
 
 export 'conversation_page.dart';
 
@@ -272,12 +274,41 @@ class _InboxPageState extends ConsumerState<InboxPage> {
             leading: Icon(item.status == 2 ? Icons.refresh : Icons.check_circle_outline),
             title: Text(item.status == 2 ? 'Reopen' : 'Resolve'),
             onTap: () => Navigator.pop(sheet, 'status')),
-          if (!item.canPin && item.unreadCount == 0)
-            const ListTile(title: Text('No additional actions available')),
+          if (item.canTag) ListTile(
+            leading: const Icon(Icons.sell_outlined),
+            title: const Text('Manage labels'),
+            onTap: () => Navigator.pop(sheet, 'labels')),
+          if (InboxChannel.supported.contains(item.channel)) ListTile(
+            leading: const Icon(Icons.group_add_outlined),
+            title: const Text('Add to group'),
+            onTap: () => Navigator.pop(sheet, 'group')),
         ],
       )),
     );
-    if (mounted && action != null) await _rowAction(item, action);
+    if (!mounted || action == null) return;
+    if (action == 'group') {
+      final added = await showInboxGroupPicker(context, item);
+      if (mounted && added == true) await _refreshVisible();
+      return;
+    }
+    if (action == 'labels') {
+      await showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => FractionallySizedBox(
+          heightFactor: .82,
+          child: InboxDetailsSheet(
+            conversation: item,
+            section: InboxDetailsSection.tags,
+            onUpdated: (_) { if (mounted) unawaited(_refreshVisible()); },
+          ),
+        ),
+      );
+      return;
+    }
+    await _rowAction(item, action);
   }
 
   void _applySearch(String value) {

@@ -8,6 +8,7 @@ import '../../core/auth/auth_controller.dart';
 import 'widgets/conversation_tile.dart';
 import 'widgets/channel_badge.dart';
 import 'widgets/mint_mark.dart';
+import 'widgets/inbox_group_picker.dart';
 import '../contacts/contact_repository.dart';
 import '../../core/realtime/inbox_realtime_service.dart';
 
@@ -43,6 +44,8 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
   String? notesBaseline;
   bool notesConflict = false;
   String? error;
+  String labelSearch = '';
+  final labelChanges = <int, bool>{};
 
   @override
   void initState() {
@@ -186,6 +189,9 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
         }
       });
     });
+    final canGroup = widget.fullPage && InboxChannel.supported.contains(conversation.channel);
+    final groups = canGroup && profile?.valueOrNull?.groupIds.isNotEmpty == true
+        ? ref.watch(contactGroupsProvider) : null;
     final contact = profile?.valueOrNull;
     final phoneNumbers = <String>{};
     final contactFields = [
@@ -222,7 +228,7 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
                 InboxDetailsSection.status => 'Change status',
                 InboxDetailsSection.mode => 'Who should reply?',
                 InboxDetailsSection.assignment => 'Assign conversation',
-                InboxDetailsSection.tags => 'Manage tags',
+                InboxDetailsSection.tags => 'Manage labels',
                 InboxDetailsSection.notes => 'Internal notes',
                 _ => 'Conversation details',
               },
@@ -359,14 +365,37 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
               ],
               const SizedBox(height: 12),
             ],
-            if (widget.fullPage && (conversation.canTag || conversation.canUseNotes)) ...[
+            if (widget.fullPage && (canGroup || conversation.canTag || conversation.canUseNotes)) ...[
               sectionHeading('Workspace'),
               sectionCard([
+                if (canGroup)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.groups_outlined),
+                    title: const Text('Contact groups'),
+                    subtitle: Text(
+                      profile?.hasError == true || groups?.hasError == true
+                          ? 'Couldn’t load groups'
+                          : profile?.isLoading == true || groups?.isLoading == true
+                              ? 'Loading groups…'
+                              : contact == null ? 'Add this contact to a group'
+                              : contact.groupIds.isEmpty ? 'No groups assigned'
+                              : (groups?.valueOrNull ?? const <Map<String, dynamic>>[])
+                                  .where((group) => contact.groupIds.contains(group['id']))
+                                  .map((group) => group['name'].toString()).join(', '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.group_add_outlined),
+                    onTap: saving ? null : () => showInboxGroupPicker(context, conversation),
+                  ),
+                if (canGroup && (conversation.canTag || conversation.canUseNotes))
+                  const Divider(height: 1),
                 if (conversation.canTag)
                   ListTile(contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.sell_outlined),
-                    title: const Text('Tags'),
-                    subtitle: Text(conversation.tags.isEmpty ? 'No tags assigned'
+                    title: const Text('Labels'),
+                    subtitle: Text(conversation.tags.isEmpty ? 'No labels assigned'
                       : conversation.tags.map((tag) => tag.name).join(', '),
                       maxLines: 2, overflow: TextOverflow.ellipsis),
                     trailing: const Icon(Icons.edit_outlined),
@@ -459,34 +488,58 @@ class _InboxDetailsSheetState extends ConsumerState<InboxDetailsSheet> {
             if (showAssignment && userId != null && userId > 0 && conversation.assignedUserId != userId)
               OutlinedButton(onPressed: saving ? null : () => update(() => repo.updateAssignment(conversation.id, userId, channel: conversation.channel)), child: const Text('Assign to me')),
             if (showTags) ...[
-            Row(children: [Expanded(child: Text('Tags', style: Theme.of(context).textTheme.titleMedium)),
-              TextButton.icon(onPressed: saving ? null : createTag, icon: const Icon(Icons.add), label: const Text('New tag'))]),
+            Row(children: [Expanded(child: Text('Labels', style: Theme.of(context).textTheme.titleMedium)),
+              TextButton.icon(onPressed: saving ? null : createTag, icon: const Icon(Icons.add), label: const Text('New label'))]),
             const SizedBox(height: 8),
             tags.when(
               loading: () => const LinearProgressIndicator(),
               error: (_, __) => TextButton(
                 onPressed: () => ref.invalidate(inboxTagsProvider),
-                child: const Text('Retry loading tags'),
+                child: const Text('Retry loading labels'),
               ),
-              data: (items) => items.isEmpty
-                  ? const Text('No tags available')
-                  : Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: items.map((tag) {
-                        final selected = conversation.tags.any((t) => t.id == tag.id);
-                        return FilterChip(
-                          label: Text(tag.name),
-                          selected: selected,
-                          onSelected: saving ? null : (checked) {
-                            final selectedIds = conversation.tags.map((t) => t.id).toSet();
-                            checked ? selectedIds.add(tag.id) : selectedIds.remove(tag.id);
-                            update(() => repo.updateTags(
-                              conversation.id, selectedIds.toList()));
-                          },
-                        );
-                      }).toList(),
+              data: (items) {
+                final labels = {for (final tag in conversation.tags) tag.id: tag,
+                  for (final tag in items) tag.id: tag}.values;
+                final matches = labels.where((tag) => tag.name.toLowerCase().contains(labelSearch));
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search), hintText: 'Search labels'),
+                    onChanged: (value) => setState(() => labelSearch = value.trim().toLowerCase()),
+                  ),
+                  const SizedBox(height: 8),
+                  if (matches.isEmpty) const Text('No matching labels'),
+                  for (final tag in matches)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(tag.name),
+                      value: labelChanges[tag.id] ?? conversation.tags.any((item) => item.id == tag.id),
+                      onChanged: saving ? null : (selected) => setState(() {
+                        if (selected == null) return;
+                        if (selected == conversation.tags.any((item) => item.id == tag.id)) {
+                          labelChanges.remove(tag.id);
+                        } else {
+                          labelChanges[tag.id] = selected;
+                        }
+                      }),
                     ),
+                  FilledButton(
+                    onPressed: saving || labelChanges.isEmpty ? null : () async {
+                      final ids = conversation.tags.map((tag) => tag.id).toSet();
+                      for (final change in labelChanges.entries) {
+                        if (change.value) { ids.add(change.key); }
+                        else { ids.remove(change.key); }
+                      }
+                      await update(() => repo.updateTags(conversation.id, ids.toList()));
+                      if (mounted && error == null) {
+                        setState(labelChanges.clear);
+                        if (widget.section == InboxDetailsSection.tags) Navigator.pop(context);
+                      }
+                    },
+                    child: const Text('Apply labels'),
+                  ),
+                ]);
+              },
             ),
             ],
             if (showNotes) ...[
