@@ -21,6 +21,7 @@ import 'widgets/conversation_timeline.dart';
 import 'widgets/inbox_skeleton.dart';
 import 'widgets/message_composer.dart';
 import 'widgets/mint_mark.dart';
+import '../notifications/chat_sounds.dart';
 import 'widgets/inbox_group_picker.dart';
 import 'widgets/inbox_contact_timeline.dart';
 import '../../core/auth/auth_controller.dart';
@@ -96,6 +97,13 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   int get channel => widget.initialConversation?.channel ?? 0;
   late final ProviderSubscription<AsyncValue<InboxRealtimeEvent>> realtimeSubscription;
 
+  final _pendingIncomingSounds = <int>{};
+
+  bool get _canPlayChatSounds => mounted && _foreground &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      ModalRoute.of(context)?.isCurrent == true &&
+      ref.read(chatSoundsProvider).valueOrNull == true;
+
   @override
   void initState() {
     super.initState();
@@ -136,7 +144,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
             mergeInboxDeliveryStatus(olderMessages[index].status, _liveStatuses[id]));
         });
       }
-      if (event.messageChanged) _clearTypingIndicators();
+      if (event.messageChanged) {
+        _clearTypingIndicators();
+        final id = event.messageId;
+        if (id != null && _canPlayChatSounds && _previousLatest != null &&
+            id > (_previousLatest!.items.lastOrNull?.id ?? 0)) {
+          _pendingIncomingSounds.add(id);
+          while (_pendingIncomingSounds.length > 64) {
+            _pendingIncomingSounds.remove(_pendingIncomingSounds.first);
+          }
+        }
+      }
       _scheduleHistorySync(snapshot: event.conversationId == null || event.messageChanged ||
           event.updatedConversation != null);
     });
@@ -238,6 +256,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     if (_foreground) {
       _scheduleHistorySync(snapshot: true);
     } else {
+      _pendingIncomingSounds.clear();
       _stopLocalTyping();
       _clearTypingIndicators();
       _historyRefreshTimer?.cancel(); _historyRefreshTimer = null;
@@ -332,6 +351,14 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         _liveStatuses.remove(message.id);
       }
     }
+    var playIncoming = false;
+    for (final message in data.items) {
+      if (!_pendingIncomingSounds.remove(message.id)) continue;
+      if (const ['1', 'inbound'].contains(message.direction.toString().toLowerCase())) {
+        playIncoming = true;
+      }
+    }
+    if (playIncoming && _canPlayChatSounds) unawaited(playChatSound(ChatSound.incoming));
     _previousLatest = data;
     if (!_initialUnreadKnown) {
       final count = widget.initialConversation?.unreadCount ?? 0;
@@ -753,6 +780,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       _sessionCache.unconfirmed.remove(widget.conversationId);
       _sessionCache.saveDraft(widget.conversationId, '');
       if (!mounted) return;
+      if (_canPlayChatSounds) unawaited(playChatSound(ChatSound.sent));
       controller.clear();
       setState(() { attachment = null; _jumpToLatest++; });
       ref.invalidate(inboxHistoryProvider(widget.conversationId));
@@ -816,6 +844,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(chatSoundsProvider);
     final agentName = ref.watch(accountProfileProvider).valueOrNull?.name;
     final messages = ref.watch(inboxHistoryProvider(widget.conversationId));
     ref.listen(inboxHistoryProvider(widget.conversationId), (_, next) {

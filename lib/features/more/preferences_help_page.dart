@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../notifications/notification_repository.dart';
+import '../notifications/chat_sounds.dart';
 import '../../core/auth/auth_controller.dart';
 import 'profile_page.dart';
 
@@ -148,6 +149,29 @@ class PreferencesPage extends ConsumerWidget {
                   try { await ref.read(foregroundAlertsProvider.notifier).setEnabled(value); }
                   catch (_) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not save preference'))); }
                 }),
+            ),
+            const Divider(height: 32),
+            ref.watch(chatSoundsProvider).when(
+              loading: () => const LinearProgressIndicator(),
+              error: (_, __) => TextButton(
+                onPressed: () => ref.invalidate(chatSoundsProvider),
+                child: const Text('Retry chat sound preference'),
+              ),
+              data: (enabled) => SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('In-app chat sounds'),
+                subtitle: const Text('Play a soft sound for incoming messages and confirmed replies in an open chat.'),
+                value: enabled,
+                onChanged: (value) async {
+                  try {
+                    await ref.read(chatSoundsProvider.notifier).setEnabled(value);
+                  } catch (_) {
+                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Could not save chat sound preference')),
+                    );
+                  }
+                },
+              ),
             ),
             const Divider(height: 32),
             const WorkspaceAlertPreferences(),
