@@ -332,6 +332,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
   Future<void> save({bool launch = false}) async {
     if (composerBusy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() { saving = true; error = null; });
     try {
       final value = request();
@@ -354,19 +355,22 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
           builder: (ctx) => AlertDialog(
             title: Text(scheduledAt == null ? 'Send campaign?' : 'Schedule campaign?'),
             content: SingleChildScrollView(child: Column(
-              mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Text(name.text.trim(), style: Theme.of(ctx).textTheme.titleMedium),
-                const SizedBox(height: 10),
-                Text('Audience: ${_audienceName()}'),
-                Text('Template: ${metaTemplate?['name'] ?? (useTemplate ? 'Saved template' : 'Custom message')}'),
-                const SizedBox(height: 10),
-                Text('Ready: ${readiness['readyRecipients'] ?? 0} · Excluded: ${readiness['blockedRecipients'] ?? 0}'),
-                const SizedBox(height: 8),
-                Text(_effectiveSendLabel(readiness)),
+                const SizedBox(height: 12),
+                _summaryRow('Audience', _audienceName()),
+                _summaryRow('Template', '${metaTemplate?['name'] ?? (useTemplate ? 'Saved template' : 'Custom message')}'),
+                _summaryRow('Delivery', _effectiveSendLabel(readiness)),
                 if (scheduledAt != null && !preservedSchedule)
-                  Text('Requested: ${DateFormat('dd MMM yyyy, HH:mm').format(scheduledAt!)} ($effectiveZone)'),
-                const SizedBox(height: 8),
-                const Text('Only eligible recipients will be queued.'),
+                  _summaryRow('Requested', '${DateFormat('dd MMM yyyy, HH:mm').format(scheduledAt!)} ($effectiveZone)'),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: _reviewMetric('Eligible', readiness['readyRecipients'], Theme.of(ctx).colorScheme.primaryContainer, Theme.of(ctx).colorScheme.onPrimaryContainer)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _reviewMetric('Excluded', readiness['blockedRecipients'], Theme.of(ctx).colorScheme.surfaceContainerHighest, Theme.of(ctx).colorScheme.onSurface)),
+                ]),
+                const SizedBox(height: 10),
+                Text('Only eligible recipients will be queued.', style: Theme.of(ctx).textTheme.bodySmall),
               ])),
             actions: [TextButton(onPressed: () => Navigator.pop(ctx,false), child: const Text('Cancel')),
               FilledButton(onPressed: () => Navigator.pop(ctx,true),
@@ -431,7 +435,14 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }) {
     return source.when(
       loading: () => const LinearProgressIndicator(),
-      error: (_, __) => Text('Unable to load $label. Retry by reopening this draft.'),
+      error: (_, __) => Row(children: [
+        Expanded(child: Text('Unable to load $label.')),
+        TextButton(onPressed: composerBusy ? null : () {
+          if (label == 'Provider') { ref.invalidate(campaignProvidersProvider); }
+          else if (label == 'Template') { ref.invalidate(campaignTemplatesProvider); }
+          else { ref.invalidate(campaignGroupsProvider); }
+        }, child: const Text('Retry')),
+      ]),
       data: (items) {
         final options = items.where((entry) =>
           label == 'Provider'
@@ -443,11 +454,15 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         final selected = int.tryParse(controller.text);
         final chosen = options.any((entry) => number(entry['id']) == selected)
             ? selected : null;
+        if (options.isEmpty && requiredValue) {
+          return Text(label == 'Provider' ? 'No configured WhatsApp sender found.' : 'No active contact groups found.',
+            style: Theme.of(context).textTheme.bodySmall);
+        }
         return DropdownButtonFormField<int>(
           key: ValueKey('$label-$channel-$chosen'),
           initialValue: chosen,
           isExpanded: true,
-          decoration: InputDecoration(labelText: label),
+          decoration: InputDecoration(labelText: approvedOnly && label == 'Provider' ? 'WhatsApp sender' : label, isDense: true),
           items: [
             if (!requiredValue && !(approvedOnly && label == 'Provider')) DropdownMenuItem<int>(
               value: null, child: Text('Default / none'),
@@ -458,7 +473,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 overflow: TextOverflow.ellipsis),
             )),
           ],
-          onChanged: saving ? null : (value) =>
+          onChanged: composerBusy ? null : (value) =>
               setState(() { if (label == 'Provider' && approvedOnly && optional(provider) != value) clearMetaSelection(); controller.text = value?.toString() ?? ''; error = null; if (label == 'Contact group') { audiencePage = 1; checked = null; checkedSignature = null; } }),
         );
       },
@@ -519,8 +534,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Future<void> _chooseApprovedTemplate() async {
     final sender = optional(provider);
     if (sender == null || composerBusy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     final chosen = await showModalBottomSheet<Map<String,dynamic>>(
-      context: context, isScrollControlled: true, showDragHandle: true,
+      context: context, isScrollControlled: true, showDragHandle: true, useSafeArea: true,
       builder: (_) => _ApprovedTemplatePicker(repository: ref.read(campaignRepositoryProvider), providerId: sender, blocker: metaBlocker),
     );
     if (!mounted || chosen == null || optional(provider) != sender || composerBusy) return;
@@ -776,14 +792,25 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     ]);
   }
 
-  Widget _section(String title, List<Widget> children) => Card(
-    margin: EdgeInsets.zero,
-    child: Padding(padding: const EdgeInsets.all(14), child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [Text(title, style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 12), ...children],
-    )),
-  );
+  Widget _section(String title, List<Widget> children) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 10),
+        ...children,
+      ]),
+    );
+  }
+
+  Widget _reviewMetric(String label, Object? count, Color background, Color foreground) =>
+    Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(
+      color: background, borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${count ?? '—'}', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 20, color: foreground)),
+        Text(label, style: TextStyle(fontSize: 12, color: foreground)),
+      ]));
 
   List<Widget> _audienceSection(bool busy) {
     final theme = Theme.of(context);
@@ -817,7 +844,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
           TextField(controller: manual, onChanged: (_) => setState(() {
             checked = null; checkedSignature = null; error = null;
           }), minLines: 3, maxLines: 6, decoration: const InputDecoration(
-            labelText: 'Recipients', helperText: 'One number or name,number per line'))
+            labelText: 'Recipients', helperMaxLines: 2, helperText: 'One number or name,number per line'))
         else ...[
           OutlinedButton.icon(onPressed: busy ? null : chooseAudienceCsv,
             icon: const Icon(Icons.upload_file_outlined),
@@ -878,7 +905,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
   Widget _summaryRow(String label, String value) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 11),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(
           width: 80,
@@ -904,12 +931,16 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     if (checked != null) {
       try { currentPreflight = checkedSignature == jsonEncode(request()); } catch (_) {}
     }
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final colors = theme.colorScheme;
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(title: Text(widget.id == null ? 'Create campaign' : 'Edit campaign draft')),
       body: SafeArea(top: false, bottom: false, child: AbsorbPointer(
         absorbing: busy,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
           children: [
             _section('Campaign details', [
               TextField(controller: name, onChanged: (_) => setState(() {}),
@@ -934,7 +965,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
               lookupField(label: 'Provider', controller: provider,
                 source: ref.watch(campaignProvidersProvider), requiredValue: approvedOnly),
             ]),
-            const SizedBox(height: 12),
+            const Divider(height: 20),
             _section('Audience', _audienceSection(busy)),
             const SizedBox(height: 12),
             _section('Message', [_messageSection(theme)]),
@@ -974,9 +1005,12 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
               ],
             ]),
             const SizedBox(height: 12),
-            Card(
-              margin: EdgeInsets.zero,
+            Theme(
+              data: theme.copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                shape: const Border(),
+                collapsedShape: const Border(),
                 title: const Text('More options'),
                 subtitle: Text(
                   scheduledAt != null && !preservedSchedule && customScheduleOptions
@@ -984,7 +1018,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                     : approvedOnly ? 'Test message · Advanced scheduling' : 'Advanced scheduling',
                   style: theme.textTheme.bodySmall),
                 initiallyExpanded: false,
-                childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                childrenPadding: const EdgeInsets.fromLTRB(0, 4, 0, 10),
                 children: [
                   if (approvedOnly) ...[
                     Align(alignment: Alignment.centerLeft, child: Text('Send test message', style: theme.textTheme.titleSmall)),
@@ -1041,8 +1075,15 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
               _summaryRow('Audience', audience == 2 ? 'All contacts' : audience == 1 ? 'Pasted numbers' : audience == 4 ? csvName : 'Contact group'),
               _summaryRow('Message', approvedOnly ? '${metaTemplate?['name'] ?? 'Not selected'}' : useTemplate ? 'Template' : 'Custom message'),
               OutlinedButton(onPressed: busy ? null : preflight, child: const Text('Check recipient eligibility')),
-              if (currentPreflight) ...[
-                Text('Selected: ${checked!['totalRecipients']} · Ready: ${checked!['readyRecipients']} · Excluded: ${checked!['blockedRecipients']}'),
+               if (currentPreflight) ...[
+                 const SizedBox(height: 8),
+                 Row(children: [
+                   Expanded(child: _reviewMetric('Eligible', checked!['readyRecipients'], colors.primaryContainer, colors.onPrimaryContainer)),
+                   const SizedBox(width: 8),
+                   Expanded(child: _reviewMetric('Excluded', checked!['blockedRecipients'], colors.surfaceContainerHighest, colors.onSurface)),
+                 ]),
+                 const SizedBox(height: 6),
+                 Text('Selected: ${checked!['totalRecipients']}', style: theme.textTheme.bodySmall),
                 for (final blocker in (checked!['blockers'] as List? ?? [])) Text('$blocker', style: TextStyle(color: theme.colorScheme.error)),
                 Text('Provider: ${checked!['providerMessage'] ?? ''}', style: theme.textTheme.bodySmall),
                 Text('Plan: ${checked!['planLimitMessage'] ?? ''}', style: theme.textTheme.bodySmall),
@@ -1058,22 +1099,28 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
           ],
         ),
       )),
-      bottomNavigationBar: SafeArea(top: false, child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (busy) const LinearProgressIndicator(),
-          if (error != null) Padding(padding: const EdgeInsets.only(bottom: 6),
-            child: Text(error!, maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: theme.colorScheme.error))),
-          Row(children: [
-            Expanded(child: OutlinedButton(onPressed: busy ? null : () => save(), child: const Text('Save draft'))),
-            const SizedBox(width: 8),
-            Expanded(child: FilledButton(
-              onPressed: busy ? null : () => save(launch: true),
-              child: Text(scheduledAt == null ? 'Send campaign' : 'Schedule'))),
+      bottomNavigationBar: keyboardOpen ? null : Material(
+        color: colors.surface,
+        child: SafeArea(top: false, child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (busy) const LinearProgressIndicator(),
+            if (error != null) Padding(padding: const EdgeInsets.only(bottom: 6),
+              child: Text(error!, maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: colors.error, fontSize: 12))),
+            LayoutBuilder(builder: (context, constraints) {
+              final draft = OutlinedButton(onPressed: busy ? null : () => save(),
+                child: const Text('Save draft', textAlign: TextAlign.center));
+              final send = FilledButton(onPressed: busy ? null : () => save(launch: true),
+                child: Text(scheduledAt == null ? 'Send campaign' : 'Schedule', textAlign: TextAlign.center));
+              if (constraints.maxWidth < 300 || MediaQuery.textScalerOf(context).scale(14) > 20) {
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [draft, const SizedBox(height: 6), send]);
+              }
+              return Row(children: [Expanded(child: draft), const SizedBox(width: 8), Expanded(child: send)]);
+            }),
           ]),
-        ]),
-      )),
+        )),
+      ),
     );
   }
 }
@@ -1114,35 +1161,51 @@ class _ApprovedTemplatePickerState extends State<_ApprovedTemplatePicker> {
     finally { if (mounted && version == generation) setState(() => loading = false); }
   }
   @override
-  Widget build(BuildContext context) => SafeArea(top: false, child: Padding(
-    padding: EdgeInsets.fromLTRB(16, 4, 16, MediaQuery.viewInsetsOf(context).bottom + 12),
-    child: SizedBox(height: MediaQuery.sizeOf(context).height * .55,
-      child: Column(children: [
-        Text('Approved WhatsApp templates', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 12),
-        TextField(controller: search, textInputAction: TextInputAction.search,
-          onSubmitted: (_) { page = 1; load(); },
-          decoration: InputDecoration(hintText: 'Search templates', suffixIcon: IconButton(
-            tooltip: 'Search', icon: const Icon(Icons.search), onPressed: () { page = 1; load(); }))),
-        const SizedBox(height: 8),
-        Expanded(child: loading ? const Center(child: CircularProgressIndicator()) :
-          error != null ? Center(child: TextButton(onPressed: load, child: Text('$error Retry'))) :
-          items.isEmpty ? const Center(child: Text('No matching approved campaign templates.')) :
-          ListView.builder(itemCount: items.length, itemBuilder: (_, index) {
-            final item = items[index];
-            final reason = widget.blocker(item);
-            return ListTile(leading: const Icon(Icons.article_outlined),
-              title: Text('${item['name']}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text('${item['language']} · ${item['category']}${reason.isEmpty ? '' : '\n$reason'}'),
-              enabled: reason.isEmpty,
-              onTap: reason.isEmpty ? () => Navigator.pop(context, item) : null);
-          })),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          IconButton(tooltip: 'Previous page', onPressed: loading || page <= 1 ? null : () { page--; load(); }, icon: const Icon(Icons.chevron_left)),
-          Text('Page $page / ${totalPages < 1 ? 1 : totalPages}'),
-          IconButton(tooltip: 'Next page', onPressed: loading || page >= totalPages ? null : () { page++; load(); }, icon: const Icon(Icons.chevron_right)),
-        ]),
-      ]),
-    ),
-  ));
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 160),
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(top: false, child: LayoutBuilder(builder: (context, constraints) {
+        final available = constraints.maxHeight;
+        return SizedBox(height: available * .92, child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(child: Text('Choose template', style: theme.textTheme.titleMedium)),
+              IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+            ]),
+            TextField(controller: search, textInputAction: TextInputAction.search,
+              onSubmitted: (_) { FocusScope.of(context).unfocus(); page = 1; load(); },
+              decoration: InputDecoration(isDense: true, hintText: 'Search approved templates',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: IconButton(tooltip: 'Search', icon: const Icon(Icons.arrow_forward),
+                  onPressed: () { FocusScope.of(context).unfocus(); page = 1; load(); }))),
+            const SizedBox(height: 6),
+            Expanded(child: loading ? const Center(child: CircularProgressIndicator()) :
+              error != null ? Center(child: TextButton(onPressed: load, child: Text('$error Retry'))) :
+              items.isEmpty ? const Center(child: Text('No matching approved campaign templates.', textAlign: TextAlign.center)) :
+              ListView.separated(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                itemCount: items.length, separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (_, index) {
+                  final item = items[index];
+                  final reason = widget.blocker(item);
+                  return ListTile(contentPadding: EdgeInsets.zero, dense: true,
+                    leading: const Icon(Icons.article_outlined, size: 20),
+                    title: Text('${item['name']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                    subtitle: Text('${item['language']} · ${item['category']}${reason.isEmpty ? '' : '\n$reason'}'),
+                    trailing: reason.isEmpty ? const Icon(Icons.chevron_right, size: 18) : null,
+                    enabled: reason.isEmpty,
+                    onTap: reason.isEmpty ? () => Navigator.pop(context, item) : null);
+                })),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              IconButton(tooltip: 'Previous page', onPressed: loading || page <= 1 ? null : () { page--; load(); }, icon: const Icon(Icons.chevron_left)),
+              Text('Page $page / ${totalPages < 1 ? 1 : totalPages}', style: theme.textTheme.bodySmall),
+              IconButton(tooltip: 'Next page', onPressed: loading || page >= totalPages ? null : () { page++; load(); }, icon: const Icon(Icons.chevron_right)),
+            ]),
+          ]),
+        ));
+      })),
+    );
+  }
 }
