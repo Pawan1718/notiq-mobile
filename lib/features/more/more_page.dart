@@ -141,12 +141,13 @@ class _MenuSection extends StatelessWidget {
             fontWeight: FontWeight.w600,
           )),
         ),
-        Container(
-          decoration: BoxDecoration(
-            color: colors.surface,
-            border: Border.all(color: theme.dividerColor),
+        Material(
+          color: colors.surface,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: theme.dividerColor),
             borderRadius: BorderRadius.circular(16),
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(children: [
             for (var index = 0; index < items.length; index++) ...[
               if (index > 0) const Divider(height: 1, indent: 54),
