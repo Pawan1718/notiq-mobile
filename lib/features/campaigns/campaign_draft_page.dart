@@ -1166,13 +1166,13 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 border: InputBorder.none, enabledBorder: InputBorder.none,
                 contentPadding: EdgeInsets.symmetric(vertical: 8)))),
           const Divider(height: 1),
-          ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 16), dense: true,
+          Material(color: colors.surface, child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 16), dense: true,
             leading: Text('To:', style: theme.textTheme.bodyMedium),
             title: Text(_compactAudienceLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: const Icon(Icons.add_circle_outline, size: 22),
-            onTap: busy ? null : _openAudience),
+            onTap: busy ? null : _openAudience)),
           const Divider(height: 1),
-          Expanded(child: ColoredBox(color: chatBackground, child: AbsorbPointer(
+          Expanded(child: Material(color: chatBackground, child: AbsorbPointer(
             absorbing: busy,
             child: ListView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -1190,7 +1190,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 if (metaTemplate != null && !currentMetaSelection)
                   const Text('Sender changed. Choose a template again.'),
                 CampaignWhatsAppPreview(
-                  key: ValueKey(currentMetaSelection ? metaTemplate?['id'] : null),
+                  key: ValueKey(currentMetaSelection ? (metaTemplate?['id']) : null),
                   template: currentMetaSelection ? metaTemplate : null,
                   bridge: currentMetaSelection ? metaBridge : null,
                   attachment: currentMetaSelection ? uploadedAttachment : null,
