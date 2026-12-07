@@ -64,8 +64,8 @@ class _InboxPageState extends ConsumerState<InboxPage> {
       }
     });
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
-      if (next.valueOrNull?.requiresSync == true && mounted) {
-        // Collapse bursts of message/status events into one list refresh.
+      if (next.valueOrNull?.affectsUnread == true && mounted) {
+        // Delivery-only changes do not affect conversation rows.
         final elapsed = _lastRealtimeRefresh == null ? const Duration(seconds: 2) : DateTime.now().difference(_lastRealtimeRefresh!);
         final delay = elapsed < const Duration(seconds: 2) ? const Duration(seconds: 2) - elapsed : const Duration(milliseconds: 250);
         _refreshTimer ??= Timer(delay, () {

@@ -86,7 +86,7 @@ class MessageComposer extends StatelessWidget {
               ),
             Expanded(child: TextField(
               focusNode: focusNode,
-              controller: controller, enabled: enabled && !busy && !blocked,
+              controller: controller, enabled: enabled && !blocked,
               minLines: 1, maxLines: compact ? 3 : 5, textCapitalization: TextCapitalization.sentences,
               keyboardType: TextInputType.multiline, textInputAction: TextInputAction.newline,
               decoration: InputDecoration(

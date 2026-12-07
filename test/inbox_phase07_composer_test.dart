@@ -17,6 +17,61 @@ void main() {
     expect(c.text, '👍');
     c.dispose();
   });
+  testWidgets('sending keeps editor focus and disables another send', (tester) async {
+    final controller = TextEditingController(text: 'Reply');
+    final focus = FocusNode();
+    Widget page(bool sending) => MaterialApp(
+      home: Scaffold(
+        body: MessageComposer(
+          controller: controller,
+          focusNode: focus,
+          enabled: true,
+          busy: sending,
+          sending: sending,
+          blocked: false,
+          dictating: false,
+          startingDictation: false,
+          hint: 'Message',
+          onSend: () {},
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(page(false));
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+
+    await tester.pumpWidget(page(true));
+    expect(focus.hasFocus, isTrue);
+    expect(tester.widget<IconButton>(find.byTooltip('Sending reply')).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'Next draft');
+    expect(controller.text, 'Next draft');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    focus.dispose();
+    controller.dispose();
+  });
+
+  test('reply lock settles across reopening and holds only uncertain sends', () async {
+    final cache = InboxSessionCache();
+    expect(cache.beginReply(1), isTrue);
+    final pending = cache.pendingReply(1)!;
+    expect(cache.beginReply(1), isFalse);
+    expect(cache.unconfirmed, isEmpty);
+
+    cache.finishReply(1, uncertain: false);
+    await pending;
+    expect(cache.pendingReply(1), isNull);
+    expect(cache.beginReply(1), isTrue);
+
+    cache.finishReply(1, uncertain: true);
+    expect(cache.pendingReply(1), isNull);
+    expect(cache.beginReply(1), isFalse);
+    cache.unconfirmed.remove(1);
+    expect(cache.beginReply(1), isTrue);
+  });
+
   test('template send lock prevents duplicates', () {
     final cache = InboxSessionCache();
     expect(cache.beginTemplateAttempt(1), isTrue);

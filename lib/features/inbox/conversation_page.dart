@@ -63,8 +63,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
   final List<InboxMessage> olderMessages = [];
   int _messageRevision = 0, _sortedMessageRevision = -1;
   InboxHistoryPage? _sortedHistory;
-  String? _sortedSearch;
   List<InboxMessage> _sortedMessages = const [];
+  List<InboxMessage> _searchResults = const [];
+  String? _lastSearchQuery;
+  List<InboxMessage>? _searchedMessages;
+  Timer? _messageSearchTimer;
+  DateTime? _lastInboundAt;
   CancelToken? _olderCancel;
   String? _lastSavedDraft;
   InboxHistoryPage? olderPage;
@@ -115,6 +119,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     controller.text = _sessionCache.drafts[widget.conversationId] ?? '';
     controller.addListener(_saveDraft);
     _replyUnconfirmed = _sessionCache.unconfirmed.contains(widget.conversationId);
+    final pending = _sessionCache.pendingReply(widget.conversationId);
+    if (pending != null) {
+      sending = true;
+      unawaited(_restoreAfterPendingReply(pending, controller.text));
+    }
     realtimeSubscription = ref.listenManual(inboxRealtimeProvider, (_, next) {
       final event = next.valueOrNull;
       if (event == null || !mounted) return;
@@ -277,6 +286,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     _historyRefreshTimer?.cancel();
     _readRetryTimer?.cancel();
     _replyWindowTimer?.cancel();
+    _messageSearchTimer?.cancel();
     dictationGeneration++;
     recognizer.cancel();
     realtimeSubscription.close();
@@ -301,6 +311,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         _messageRevision++;
         final ids = olderMessages.map((message) => message.id).toSet();
         olderMessages.addAll(next.items.where((message) => ids.add(message.id)));
+        _updateLastInbound();
         if (fetchingGap) {
           if (_gapCursor != cursor) return;
           if (next.items.any((item) => item.id <= (_gapTarget ?? 0)) || !next.hasMore) {
@@ -360,6 +371,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     }
     if (playIncoming && _canPlayChatSounds) unawaited(playChatSound(ChatSound.incoming));
     _previousLatest = data;
+    _updateLastInbound();
     if (!_initialUnreadKnown) {
       final count = widget.initialConversation?.unreadCount ?? 0;
       final boundary = initialUnreadBoundary(data.items, count);
@@ -522,7 +534,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     }
   }
 
+  void _scheduleMessageSearch(String value) {
+    _messageSearchTimer?.cancel();
+    final query = value.trim().toLowerCase();
+    if (query == messageSearch) return;
+    _messageSearchTimer = Timer(const Duration(milliseconds: 180), () {
+      if (mounted && messageSearchOpen) setState(() => messageSearch = query);
+    });
+  }
+
   void toggleMessageSearch() {
+    _messageSearchTimer?.cancel();
     setState(() {
       messageSearchOpen = !messageSearchOpen;
       messageSearch = '';
@@ -709,17 +731,22 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         (item.contactId ?? 0) > 0 && (item.providerSettingId ?? 0) > 0;
   }
 
-  DateTime? _replyWindowExpiry(DateTime now) {
+  void _updateLastInbound() {
     final history = _previousLatest;
-    if (channel != InboxChannel.whatsapp || history == null) return null;
-    DateTime? lastInbound;
+    if (channel != InboxChannel.whatsapp || history == null) return;
+    DateTime? latest;
     for (final message in history.items.followedBy(olderMessages)) {
       if (!const ['1', 'inbound'].contains(message.direction.toString().toLowerCase())) continue;
       final time = message.createdAt;
-      if (time != null && (lastInbound == null || time.isAfter(lastInbound))) lastInbound = time;
+      if (time != null && (latest == null || time.isAfter(latest))) latest = time;
     }
-    return lastInbound == null || lastInbound.isAfter(now)
-        ? null : lastInbound.add(const Duration(hours: 24));
+    _lastInboundAt = latest;
+  }
+
+  DateTime? _replyWindowExpiry(DateTime now) {
+    final latest = _lastInboundAt;
+    return latest == null || latest.isAfter(now)
+        ? null : latest.add(const Duration(hours: 24));
   }
 
   bool get _windowKnownOpen {
@@ -755,8 +782,26 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
     }
   }
 
+  Future<void> _restoreAfterPendingReply(Future<void> pending, String openedDraft) async {
+    await pending;
+    if (!mounted) return;
+    final id = widget.conversationId;
+    final savedDraft = _sessionCache.drafts[id] ?? '';
+    if (controller.text == openedDraft && savedDraft != openedDraft) {
+      controller.text = savedDraft;
+    }
+    setState(() {
+      sending = false;
+      _replyUnconfirmed = _sessionCache.unconfirmed.contains(id);
+    });
+    ref.invalidate(inboxHistoryProvider(id));
+    ref.invalidate(inboxFilteredProvider);
+    ref.invalidate(inboxUnreadCountsProvider);
+  }
+
   Future<void> sendReply() async {
-    final body = controller.text.trim();
+    final sentDraft = controller.text;
+    final body = sentDraft.trim();
     if (!_windowKnownOpen) {
       setState(() => error = 'WhatsApp reply window is closed or unverified. Open More → Approved templates if available.');
       return;
@@ -770,17 +815,19 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
       setState(() => error = 'Previous reply was not confirmed. Check the conversation and acknowledge before resending.');
       return;
     }
+    final id = widget.conversationId;
+    if (!_sessionCache.beginReply(id)) return;
     _stopLocalTyping();
     setState(() { sending = true; error = null; });
-    // Mark before the request so leaving the chat during a send cannot cause a blind retry.
-    _sessionCache.unconfirmed.add(widget.conversationId);
+    var uncertain = false;
     try {
-      await ref.read(inboxRepositoryProvider).reply(widget.conversationId, body, channel: channel, attachment: attachment);
-      _sessionCache.unconfirmed.remove(widget.conversationId);
-      _sessionCache.saveDraft(widget.conversationId, '');
+      await ref.read(inboxRepositoryProvider).reply(id, body, channel: channel, attachment: attachment);
+      if ((_sessionCache.drafts[id] ?? '') == sentDraft) {
+        _sessionCache.saveDraft(id, '');
+      }
       if (!mounted) return;
       if (_canPlayChatSounds) unawaited(playChatSound(ChatSound.sent));
-      controller.clear();
+      if (controller.text == sentDraft) controller.clear();
       setState(() { attachment = null; _jumpToLatest++; });
       ref.invalidate(inboxHistoryProvider(widget.conversationId));
       ref.invalidate(inboxFilteredProvider);
@@ -795,26 +842,32 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
         _ => failure.serverRejected ? 'Reply rejected. Check the conversation and your message.' : null,
       } : null;
       if (rejection != null) {
-        _sessionCache.unconfirmed.remove(widget.conversationId);
         if (mounted) setState(() => error = rejection);
-      } else if (mounted) {
-        setState(() {
+      } else {
+        uncertain = true;
+        if (mounted) setState(() {
           _replyUnconfirmed = true;
           error = 'Reply not confirmed. Check messages before trying again.';
         });
       }
     } finally {
+      _sessionCache.finishReply(id, uncertain: uncertain);
       if (mounted) setState(() => sending = false);
     }
   }
 
   Future<void> markRead({bool quiet = false, String? readKey}) async {
     if (markingRead) return;
+    final revision = _conversationRevision;
     setState(() { markingRead = true; error = null; });
     try {
       final updated = await ref.read(inboxRepositoryProvider).markRead(widget.conversationId, channel: channel);
       if (!mounted) return;
-      setState(() { currentConversation = updated; _conversationRevision++; });
+      if (revision == _conversationRevision) {
+        setState(() { currentConversation = updated; _conversationRevision++; });
+      } else {
+        _scheduleHistorySync(snapshot: true);
+      }
       ref.invalidate(inboxFilteredProvider);
       ref.invalidate(inboxUnreadCountsProvider);
       if (mounted && !quiet) {
@@ -978,7 +1031,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
             child: TextField(
               controller: messageSearchController,
               autofocus: true,
-              onChanged: (value) => setState(() => messageSearch = value.trim().toLowerCase()),
+              onChanged: _scheduleMessageSearch,
               decoration: InputDecoration(
                 hintText: 'Search loaded messages', isDense: true,
                 prefixIcon: const Icon(Icons.search),
@@ -994,6 +1047,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
                 ref.invalidate(inboxHistoryProvider(widget.conversationId));
                 await ref.read(inboxHistoryProvider(widget.conversationId).future);
                 if (!mounted) return;
+                _messageSearchTimer?.cancel();
                 setState(() { messageSearchOpen = false; messageSearch = ''; messageSearchController.clear(); _jumpToLatest++; });
                 final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
                   title: const Text('Allow another send?'),
@@ -1029,17 +1083,28 @@ class _ConversationPageState extends ConsumerState<ConversationPage> with Widget
             error: (_, __) => NotiqPageState.error(title: 'Messages could not be loaded', onRetry: () => ref.invalidate(inboxHistoryProvider(widget.conversationId))),
             data: (latest) {
               final query = messageSearchOpen ? messageSearch : '';
-              if (!identical(_sortedHistory, latest) || _sortedMessageRevision != _messageRevision || _sortedSearch != query) {
+              if (!identical(_sortedHistory, latest) || _sortedMessageRevision != _messageRevision) {
                 final byId = {for (final item in olderMessages) item.id: item,
-                for (final item in latest.items) item.id: item};
-              _sortedMessages = byId.values.map((message) => _liveStatuses.containsKey(message.id)
-                ? message.withStatus(mergeInboxDeliveryStatus(message.status, _liveStatuses[message.id])) : message).where((message) => !messageSearchOpen || messageSearch.isEmpty ||
-                  message.content.toLowerCase().contains(messageSearch) ||
-                  (message.quotedMessage?.preview.toLowerCase().contains(messageSearch) ?? false))
-                  .toList()..sort((a,b) => a.id.compareTo(b.id));
-                _sortedHistory = latest; _sortedMessageRevision = _messageRevision; _sortedSearch = query;
+                  for (final item in latest.items) item.id: item};
+                _sortedMessages = byId.values.map((message) => _liveStatuses.containsKey(message.id)
+                    ? message.withStatus(mergeInboxDeliveryStatus(message.status, _liveStatuses[message.id]))
+                    : message).toList()..sort((a, b) => a.id.compareTo(b.id));
+                _sortedHistory = latest;
+                _sortedMessageRevision = _messageRevision;
               }
-              final items = _sortedMessages;
+              if (query.isNotEmpty &&
+                  (_lastSearchQuery != query || !identical(_searchedMessages, _sortedMessages))) {
+                _searchResults = _sortedMessages.where((message) =>
+                    message.content.toLowerCase().contains(query) ||
+                    (message.quotedMessage?.preview.toLowerCase().contains(query) ?? false)).toList();
+                _searchedMessages = _sortedMessages;
+                _lastSearchQuery = query;
+              } else if (query.isEmpty && _searchedMessages != null) {
+                _searchResults = const [];
+                _searchedMessages = null;
+                _lastSearchQuery = null;
+              }
+              final items = query.isEmpty ? _sortedMessages : _searchResults;
               final more = _historyGap || (olderPage ?? latest).hasMore;
               if (items.isEmpty && !more) return NotiqPageState.empty(title: messageSearchOpen ? 'No matching loaded messages' : 'No messages yet', message: messageSearchOpen ? 'Try a different search term.' : 'Messages will appear here when this conversation has activity.', icon: Icons.chat_bubble_outline);
               return ConversationTimeline(

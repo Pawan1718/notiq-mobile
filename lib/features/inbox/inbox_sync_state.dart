@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_controller.dart';
@@ -18,6 +20,22 @@ class InboxSessionCache {
   final histories = <int, InboxHistoryPage>{};
   final drafts = <int, String>{};
   final unconfirmed = <int>{};
+  final _pendingReplies = <int, Completer<void>>{};
+
+  Future<void>? pendingReply(int id) => _pendingReplies[id]?.future;
+
+  bool beginReply(int id) {
+    if (_closed || unconfirmed.contains(id) || _pendingReplies.containsKey(id)) return false;
+    _pendingReplies[id] = Completer<void>();
+    return true;
+  }
+
+  void finishReply(int id, {required bool uncertain}) {
+    final pending = _pendingReplies.remove(id);
+    if (pending == null) return;
+    if (uncertain) unconfirmed.add(id);
+    pending.complete();
+  }
   final _listTimes = <InboxFilter, DateTime>{};
   final _historyTimes = <int, DateTime>{};
   static const cacheLifetime = Duration(minutes: 15);
@@ -75,6 +93,8 @@ class InboxSessionCache {
     _listTimes.clear(); _historyTimes.clear();
     drafts.clear();
     unconfirmed.clear();
+    for (final pending in _pendingReplies.values) pending.complete();
+    _pendingReplies.clear();
     templateAttempt = null;
     templateRequestInFlight = false;
   }

@@ -88,26 +88,20 @@ class ContactRepository {
     if (result.data == null) throw StateError('Bulk consent not confirmed');
   }
   Future<void> addToGroup(int contactId, int groupId) async {
-    final contact = await detail(contactId);
-    if (contact.groupIds.contains(groupId)) return;
-    await save({
-      'name': contact.name,
-      'firstName': contact.firstName,
-      'middleName': contact.middleName,
-      'lastName': contact.lastName,
-      'suffix': contact.suffix,
-      'notes': contact.notes,
-      'tags': contact.tags,
-      'mobileNumber': contact.mobile,
-      'whatsAppNumber': contact.whatsapp,
-      'email': contact.email,
-      'isSmsAllowed': contact.smsAllowed,
-      'isWhatsAppAllowed': contact.whatsappAllowed,
-      'isEmailAllowed': contact.emailAllowed,
-      'isActive': contact.active,
-      'tagIds': contact.tagIds,
-      'groupIds': [...contact.groupIds, groupId],
-    }, id: contactId);
+    final result = await api.mutate<int>(
+      '$contactsPath/groups/$groupId/members',
+      'POST',
+      (raw) {
+        if (raw is! Map || raw['groupId'] != groupId || raw['addedCount'] is! int) {
+          throw const FormatException('Group membership response invalid');
+        }
+        return raw['addedCount'] as int;
+      },
+      payload: {'contactIds': [contactId]},
+    );
+    if (result.data == 1) return;
+    if (result.data == 0 && (await detail(contactId)).groupIds.contains(groupId)) return;
+    throw StateError('Group membership not confirmed');
   }
 
   Future<void> save(Map<String, dynamic> payload, {int? id}) async {
