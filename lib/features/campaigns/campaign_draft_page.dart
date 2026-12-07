@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'campaign_repository.dart';
+import 'campaign_audience_import.dart';
+import '../contacts/contact_repository.dart';
 
 class CampaignDraftPage extends ConsumerStatefulWidget {
   const CampaignDraftPage({super.key, this.id, this.existing, this.seed});
@@ -30,6 +32,44 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   late final template = TextEditingController(
       text: initial['templateId']?.toString() ?? '');
   final manual = TextEditingController();
+  String csvText = '', csvName = '';
+  bool readingCsv = false, reviewAudience = false;
+  int audiencePage = 1;
+  CampaignAudienceImport? get importedAudience {
+    if (audience != 1 && audience != 4) return null;
+    try { return parseCampaignAudience(audience == 4 ? csvText : manual.text, csv: audience == 4, channel: channel); }
+    on FormatException { return null; }
+  }
+  void changeAudience(int value) => setState(() {
+    audience = value; reviewAudience = false; audiencePage = 1;
+    checked = null; checkedSignature = null; error = null;
+  });
+  Future<void> chooseAudienceCsv() async {
+    if (saving || uploading || readingCsv) return;
+    setState(() { readingCsv = true; error = null; });
+    try {
+      final picked = await FilePicker.platform.pickFiles(type: FileType.custom,
+        allowedExtensions: ['csv'], withReadStream: true, withData: false);
+      if (!mounted || picked == null || picked.files.isEmpty) return;
+      final file = picked.files.single;
+      setState(() { csvText = ''; csvName = ''; checked = null; checkedSignature = null; });
+      if (file.size > 1024 * 1024 || file.readStream == null) {
+        throw const FormatException('Choose a CSV file up to 1 MB.');
+      }
+      final bytes = <int>[];
+      await for (final chunk in file.readStream!) {
+        bytes.addAll(chunk);
+        if (bytes.length > 1024 * 1024) throw const FormatException('CSV exceeds 1 MB.');
+      }
+      final text = utf8.decode(bytes);
+      final parsed = parseCampaignAudience(text, csv: true, channel: channel);
+      if (!mounted) return;
+      setState(() { csvText = text; csvName = file.name; reviewAudience = false; });
+      if (parsed.overflow > 0) setState(() => error = 'CSV exceeds 10,000 rows. Split the file before sending.');
+    } catch (e) {
+      if (mounted) setState(() { csvText = ''; csvName = ''; error = '$e'; checked = null; checkedSignature = null; });
+    } finally { if (mounted) setState(() => readingCsv = false); }
+  }
   final zone = TextEditingController(text: '');
   final quietStart = TextEditingController(), quietEnd = TextEditingController(), lead = TextEditingController(text: '5');
   bool shiftQuiet = true;
@@ -101,16 +141,21 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     if (useTemplate && selected == null) throw StateError('Choose an available template.');
     if (initial.isNotEmpty && ![2,3,4].contains(campaignChannelNumber(initial['channel']))) throw StateError('Unsupported existing campaign channel. Use Web to edit.');
     if (name.text.trim().isEmpty || (audience == 3 && optional(group) == null)) throw StateError('Complete campaign name and audience.');
+    if (audience == 3 && !(ref.read(campaignGroupsProvider).valueOrNull ?? []).any(
+      (item) => number(item['id']) == optional(group) && item['isActive'] != false)) {
+      throw StateError('Choose an available contact group.');
+    }
+    if (readingCsv) throw StateError('Wait for CSV import to finish.');
+    if (widget.id != null && ![2,3].contains(audience)) throw StateError('Use Web to change an existing draft to imported or manual recipients.');
     if (widget.id != null && ![2,3].contains(campaignAudienceNumber(initial['audienceType']))) throw StateError('This existing draft has recipients that must be preserved in the Web editor.');
     if (widget.seed != null && campaignAudienceNumber(initial['audienceType']) == 4) throw StateError('Imported CSV campaign must be duplicated in the Web editor.');
-    final lines = manual.text.split(RegExp(r'\r?\n')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-    if (audience == 1 && (lines.isEmpty || lines.length > 10000)) throw StateError('Enter 1–10,000 recipients.');
-    final recipients = audience == 1 ? lines.map((line) {
-      final parts = line.split(',').map((s) => s.trim()).toList();
-      final address = parts.length > 1 && parts[1].isNotEmpty ? parts[1] : parts[0];
-      final n = parts.length > 1 && parts[1].isNotEmpty ? parts[0] : '';
-      return {'recipientName': n, 'recipientAddress': address, 'name': n, 'mobileNumber': '', 'whatsAppNumber': '', 'email': '', 'tags': '', 'tokens': <String,String>{}, 'isChannelAllowed': true};
-    }).toList() : <Map<String,dynamic>>[];
+    final parsed = audience == 1 || audience == 4
+        ? parseCampaignAudience(audience == 4 ? csvText : manual.text, csv: audience == 4, channel: channel)
+        : null;
+    if (parsed != null && (parsed.overflow > 0 || parsed.recipients.isEmpty)) {
+      throw StateError('Enter 1–10,000 valid recipients. WhatsApp numbers must include +country code.');
+    }
+    final recipients = parsed?.recipients ?? <Map<String,dynamic>>[];
     if (scheduledAt != null && (zone.text.trim().isEmpty || int.tryParse(lead.text) == null || int.parse(lead.text) < 0 || int.parse(lead.text) > 1440)) throw StateError('Enter a valid time zone and minimum lead (0–1440 minutes).');
     return {'campaignName': name.text.trim(), 'channel': channel, 'audienceType': audience,
       'providerSettingId': optional(provider), 'contactGroupId': audience == 3 ? optional(group) : null,
@@ -143,7 +188,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> preflight() async {
-    if (saving || uploading) return;
+    if (saving || uploading || readingCsv) return;
     setState(() { saving = true; error = null; checked = null; checkedSignature = null; });
     try {
       final value = request();
@@ -154,7 +199,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   Future<void> save({bool launch = false}) async {
-    if (saving || uploading) return;
+    if (saving || uploading || readingCsv) return;
     setState(() { saving = true; error = null; });
     try {
       final value = request();
@@ -236,7 +281,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             )),
           ],
           onChanged: saving ? null : (value) =>
-              setState(() { controller.text = value?.toString() ?? ''; error = null; }),
+              setState(() { controller.text = value?.toString() ?? ''; error = null; if (label == 'Contact group') { audiencePage = 1; checked = null; checkedSignature = null; } }),
         );
       },
     );
@@ -501,6 +546,97 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     )),
   );
 
+  List<Widget> _audienceSection(bool busy) {
+    final theme = Theme.of(context);
+    final groups = ref.watch(campaignGroupsProvider);
+    final selectedGroup = groups.valueOrNull?.where((g) => number(g['id']) == optional(group)).firstOrNull;
+    final imported = importedAudience;
+    final savedAudience = audience == 2 || (audience == 3 && selectedGroup != null);
+    return [
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final item in [(3, 'Saved audience', Icons.group_outlined), (2, 'All contacts', Icons.people_outline), if (widget.id == null) (1, 'Import audience', Icons.upload_file_outlined)])
+          ChoiceChip(avatar: Icon(item.$3, size: 17), label: Text(item.$2),
+            showCheckmark: false, selected: audience == item.$1 || (item.$1 == 1 && audience == 4),
+            onSelected: busy ? null : (selected) { if (selected) changeAudience(item.$1); }),
+      ]),
+      if (audience == 3) ...[
+        const SizedBox(height: 10),
+        lookupField(label: 'Contact group', controller: group, source: groups, requiredValue: true),
+        if (selectedGroup != null) Padding(padding: const EdgeInsets.only(top: 6),
+          child: Text('${selectedGroup['memberCount'] ?? '—'} group members · eligibility checked before sending', style: theme.textTheme.bodySmall)),
+      ],
+      if (audience == 1 || audience == 4) ...[
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(label: const Text('Paste numbers'), selected: audience == 1,
+            onSelected: busy ? null : (selected) { if (selected) changeAudience(1); }),
+          ChoiceChip(label: const Text('Upload CSV'), selected: audience == 4,
+            onSelected: busy ? null : (selected) { if (selected) changeAudience(4); }),
+        ]),
+        const SizedBox(height: 8),
+        if (audience == 1)
+          TextField(controller: manual, onChanged: (_) => setState(() {
+            checked = null; checkedSignature = null; error = null;
+          }), minLines: 3, maxLines: 6, decoration: const InputDecoration(
+            labelText: 'Recipients', helperText: 'One number or name,number per line'))
+        else ...[
+          OutlinedButton.icon(onPressed: busy ? null : chooseAudienceCsv,
+            icon: const Icon(Icons.upload_file_outlined),
+            label: Text(csvName.isEmpty ? 'Choose CSV' : csvName, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          Text('CSV: phone or WhatsApp column, optional name. Max 1 MB / 10,000 rows.', style: theme.textTheme.bodySmall),
+        ],
+        const SizedBox(height: 6),
+        if (channel == 4) Text('Use international numbers, e.g. +919876543210.', style: theme.textTheme.bodySmall),
+        if (imported == null) Text('Invalid recipient format.', style: TextStyle(color: theme.colorScheme.error))
+        else ...[
+          const SizedBox(height: 8),
+          Text('${imported.recipients.length} valid · ${imported.invalid} invalid · ${imported.duplicates} duplicates', style: theme.textTheme.bodySmall),
+          if (imported.overflow > 0) Text('More than 10,000 rows. Split the audience before sending.', style: TextStyle(color: theme.colorScheme.error)),
+          if (imported.recipients.isNotEmpty)
+            ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Review imported contacts'),
+              children: [
+                for (final recipient in imported.recipients.take(20))
+                  ListTile(dense: true, contentPadding: EdgeInsets.zero,
+                    title: Text('${recipient['recipientName'] ?? ''}'.isEmpty ? '${recipient['recipientAddress']}' : '${recipient['recipientName']}'),
+                    subtitle: Text('${recipient['recipientAddress']}')),
+                if (imported.recipients.length > 20) const Text('Showing first 20 valid recipients.'),
+              ]),
+        ],
+      ],
+      if (savedAudience) ...[
+        const SizedBox(height: 6),
+        TextButton.icon(onPressed: busy ? null : () => setState(() { reviewAudience = !reviewAudience; audiencePage = 1; }),
+          icon: Icon(reviewAudience ? Icons.expand_less : Icons.expand_more),
+          label: Text(reviewAudience ? 'Hide contacts' : 'Review contacts')),
+        if (reviewAudience)
+          _savedAudiencePreview(audience == 3 ? optional(group) : null, busy),
+      ],
+      const SizedBox(height: 8),
+      Text('Only message contacts who have opted in. Final eligibility is checked by the server.', style: theme.textTheme.bodySmall),
+    ];
+  }
+
+  Widget _savedAudiencePreview(int? groupId, bool busy) {
+    final filters = (page: audiencePage, search: '', groupId: groupId, tagId: null as int?, includeInactive: false);
+    return ref.watch(filteredContactsProvider(filters)).when(
+      loading: () => const LinearProgressIndicator(),
+      error: (_, __) => TextButton(onPressed: busy ? null : () => ref.invalidate(filteredContactsProvider(filters)), child: const Text('Retry contacts')),
+      data: (page) => Column(children: [
+        if (page.items.isEmpty) const Text('No active contacts found.'),
+        for (final contact in page.items)
+          ListTile(dense: true, contentPadding: EdgeInsets.zero,
+            title: Text(contact.name.isEmpty ? 'Unnamed contact' : contact.name),
+            subtitle: Text(contact.whatsapp.isNotEmpty ? contact.whatsapp : contact.mobile),
+            trailing: channel == 4 ? Icon(contact.whatsappAvailable && contact.whatsappAllowed ? Icons.check_circle_outline : Icons.info_outline, size: 18) : null),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          IconButton(tooltip: 'Previous contacts', onPressed: busy || audiencePage <= 1 ? null : () => setState(() => audiencePage--), icon: const Icon(Icons.chevron_left)),
+          Text('Page $audiencePage / ${page.totalPages < 1 ? 1 : page.totalPages}'),
+          IconButton(tooltip: 'Next contacts', onPressed: busy || audiencePage >= page.totalPages ? null : () => setState(() => audiencePage++), icon: const Icon(Icons.chevron_right)),
+        ]),
+      ]),
+    );
+  }
+
   Widget _summaryRow(String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 11),
@@ -523,7 +659,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Widget build(BuildContext context) {
     ref.watch(campaignTemplatesProvider);
     final theme = Theme.of(context);
-    final busy = saving || uploading;
+    final busy = saving || uploading || readingCsv;
     bool currentPreflight = false;
     if (checked != null) {
       try { currentPreflight = checkedSignature == jsonEncode(request()); } catch (_) {}
@@ -559,28 +695,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 source: ref.watch(campaignProvidersProvider)),
             ]),
             const SizedBox(height: 12),
-            _section('Audience', [
-              DropdownButtonFormField<int>(
-                initialValue: audience, decoration: const InputDecoration(labelText: 'Audience'),
-                items: const [
-                  DropdownMenuItem(value: 1, child: Text('Manual recipients')),
-                  DropdownMenuItem(value: 2, child: Text('All contacts')),
-                  DropdownMenuItem(value: 3, child: Text('Contact group')),
-                ],
-                onChanged: busy ? null : (value) => setState(() { audience = value ?? 3; error = null; }),
-              ),
-              if (audience == 1) ...[
-                const SizedBox(height: 12),
-                TextField(controller: manual, onChanged: (_) => setState(() {}),
-                  minLines: 4, maxLines: 8, decoration: const InputDecoration(
-                    labelText: 'Paste numbers', helperText: 'One address or name,address per line')),
-              ],
-              if (audience == 3) ...[
-                const SizedBox(height: 12),
-                lookupField(label: 'Contact group', controller: group,
-                  source: ref.watch(campaignGroupsProvider), requiredValue: true),
-              ],
-            ]),
+            _section('Audience', _audienceSection(busy)),
             const SizedBox(height: 12),
             _section('Message', [_messageSection(theme)]),
             const SizedBox(height: 12),
@@ -616,7 +731,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
             ]),
             const SizedBox(height: 12),
             _section('Review', [
-              _summaryRow('Audience', audience == 2 ? 'All contacts' : audience == 1 ? 'Manual recipients' : 'Contact group'),
+              _summaryRow('Audience', audience == 2 ? 'All contacts' : audience == 1 ? 'Pasted numbers' : audience == 4 ? csvName : 'Contact group'),
               _summaryRow('Message', useTemplate ? 'Template' : 'Custom message'),
               OutlinedButton(onPressed: busy ? null : preflight, child: const Text('Check recipient eligibility')),
               if (currentPreflight) ...[
