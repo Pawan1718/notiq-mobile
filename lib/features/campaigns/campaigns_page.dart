@@ -12,6 +12,8 @@ import 'campaign_organize_sheet.dart';
 import 'campaign_assign_sheet.dart';
 import 'campaign_retarget_sheet.dart';
 import '../inbox/widgets/channel_badge.dart';
+import '../../core/theme/notiq_theme.dart';
+import '../inbox/widgets/inbox_skeleton.dart';
 
 const _campaignChannels = {4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
 
@@ -552,9 +554,11 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
     final result = ref.watch(campaignDetailProvider(widget.id));
     final item = result.asData?.value;
     final funnel = item == null ? null : ref.watch(campaignFunnelProvider(widget.id));
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final compactHeight = MediaQuery.sizeOf(context).height < 420;
     return Scaffold(
         appBar: AppBar(
-          title: const Text('Campaign details'),
+          title: const Text('Campaign details', maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
             if (item != null)
               PopupMenuButton<_CampaignDetailAction>(
@@ -585,7 +589,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
         body: SafeArea(
           top: false,
           child: result.when(
-            loading: () => const NotiqPageState.loading(),
+            loading: () => const _CampaignDetailsSkeleton(),
             error: (e, _) => Center(
               child: TextButton(
                 onPressed: _refresh,
@@ -595,7 +599,8 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
             data: (item) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _CampaignDetailHeader(item: item, failedCount: funnel?.asData?.value['failed']),
+                if (!keyboardOpen && !compactHeight)
+                  _CampaignDetailHeader(item: item, failedCount: funnel?.asData?.value['failed']),
                 TabBar(controller: _tabs, tabs: const [
                   Tab(text: 'Overview'),
                   Tab(text: 'Audience'),
@@ -619,7 +624,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
                   _CampaignOverview(item: item, funnel: funnel, onRefresh: _refresh,
                     onOpenAudience: _openAudience),
                   _CampaignRecipientsBody(id: widget.id, initialFilter: _audienceFilter,
-                    resetVersion: _audienceReset),
+                    resetVersion: _audienceReset, actionsEnabled: !busy),
                 ])),
               ],
             ),
@@ -894,7 +899,8 @@ class _CampaignRecipientsPageState extends ConsumerState<CampaignRecipientsPage>
 
 class _CampaignRecipientsBody extends ConsumerStatefulWidget {
   const _CampaignRecipientsBody({required this.id,
-    this.initialFilter = CampaignInsightFilter.all, this.resetVersion = 0});
+    this.initialFilter = CampaignInsightFilter.all, this.resetVersion = 0, this.actionsEnabled = true});
+  final bool actionsEnabled;
   final int id;
   final CampaignInsightFilter initialFilter;
   final int resetVersion;
@@ -1048,7 +1054,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
                     Expanded(child: Text('${_selection.count} selected',
                       style: theme.textTheme.titleSmall)),
                     TextButton(
-                      onPressed: items.any((item) => CampaignAudienceSelection.keyOf(item, replied: replies) != null)
+                      onPressed: widget.actionsEnabled && items.any((item) => CampaignAudienceSelection.keyOf(item, replied: replies) != null)
                           ? () => setState(() => _selection.togglePage(items, replied: replies)) : null,
                       child: Text(_selection.allOnPage(items, replied: replies)
                           ? 'Deselect page' : 'Select all on page'),
@@ -1070,7 +1076,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
             item: item, replied: replies,
             selecting: !_selection.isEmpty,
             selected: _selection.contains(item, replied: replies),
-            onToggle: valid && _search.text.trim() == query
+            onToggle: widget.actionsEnabled && valid && _search.text.trim() == query
                 ? () => setState(() => _selection.toggle(item, replied: replies)) : null,
           );
         },
@@ -1089,6 +1095,8 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
     final funnel = ref.watch(campaignFunnelProvider(widget.id)).asData?.value;
     final report = replies ? null : ref.watch(campaignInsightRecipientsProvider(filters));
     final conversations = replies ? ref.watch(campaignLinkedConversationsProvider(linked)) : null;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final chipHeight = (48.0 + (MediaQuery.textScalerOf(context).scale(14) - 14).clamp(0.0, 32.0));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
@@ -1119,7 +1127,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
           ),
         ]),
       ),
-      SizedBox(height: 48, child: ListView.separated(
+      if (!keyboardOpen) SizedBox(height: chipHeight, child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         scrollDirection: Axis.horizontal,
         itemCount: CampaignInsightFilter.values.length,
@@ -1135,19 +1143,19 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
           ));
         },
       )),
-      if (status != null)
+      if (status != null && !keyboardOpen)
         Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text('Exact status: ${_statuses[status]}', style: theme.textTheme.bodySmall)),
       if (replies)
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           child: Text('Only campaign-linked replies. Search is not supported for this list.',
             style: theme.textTheme.bodySmall)),
-      if (filter == CampaignInsightFilter.unread)
+      if (filter == CampaignInsightFilter.unread && !keyboardOpen)
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           child: Text('Delivered without a read receipt.', style: theme.textTheme.bodySmall)),
       Expanded(child: replies
         ? conversations!.when(
-            loading: () => const NotiqPageState.loading(),
+            loading: () => const InboxListSkeleton(),
             error: (_, __) => NotiqPageState.error(
               title: 'Could not load replies',
               onRetry: () => ref.invalidate(campaignLinkedConversationsProvider(linked))),
@@ -1163,7 +1171,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
             ),
           )
         : report!.when(
-            loading: () => const NotiqPageState.loading(),
+            loading: () => const InboxListSkeleton(),
             error: (_, __) => NotiqPageState.error(
               title: 'Could not load recipients',
               onRetry: () => ref.invalidate(campaignInsightRecipientsProvider(filters))),
@@ -1178,7 +1186,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
             ),
           ),
       ),
-      if (!_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
+      if (widget.actionsEnabled && !keyboardOpen && !_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
         _AudienceActionBar(
           onRetarget: campaign == null || campaign.isDraft ||
               campaignChannelNumber(campaign.raw['channel']) != 4 ||
@@ -1238,13 +1246,13 @@ class _AudienceActionBar extends StatelessWidget {
                 },
                 child: InkWell(
                   onTap: action.$3,
-                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       Icon(action.$1, color: action.$3 == null ? theme.disabledColor : theme.colorScheme.primary, size: 22),
                       const SizedBox(height: 4),
-                      Text(action.$2, style: theme.textTheme.labelSmall?.copyWith(
+                      Text(action.$2, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: theme.textTheme.labelSmall?.copyWith(
                         color: action.$3 == null ? theme.disabledColor : theme.colorScheme.primary)),
-                    ])),
+                    ]))),
                 ),
               )),
           ]),
@@ -1262,6 +1270,22 @@ class _AudienceRecipientRow extends StatelessWidget {
   final VoidCallback? onToggle;
 
   String _clean(Object? value) => value?.toString().trim() ?? '';
+
+  void _showDetails(BuildContext context, String title, String label, String address, String failure, String? time) {
+    showModalBottomSheet<void>(context: context, useSafeArea: true, isScrollControlled: true,
+      builder: (ctx) => SafeArea(top: false, child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(title, style: Theme.of(ctx).textTheme.titleLarge),
+          if (address.isNotEmpty) SelectableText(address),
+          const SizedBox(height: 12), Text(label),
+          if (time != null) Text(time),
+          if (failure.isNotEmpty) ...[const SizedBox(height: 8), SelectableText(failure)],
+          if (replied) const Text('Verified campaign-linked conversation'),
+          const SizedBox(height: 12),
+          Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done'))),
+        ]),
+      )));
+  }
 
   int get _status => switch (_clean(item['status']).toLowerCase()) {
     'draft' => 1, 'queued' => 2, 'scheduled' => 3, 'sent' => 4,
@@ -1292,17 +1316,27 @@ class _AudienceRecipientRow extends StatelessWidget {
       _ => ('Unknown', Icons.help_outline),
     };
     final statusColor = !replied && code == 6 ? colors.error
-        : replied || code == 8 ? colors.primary : colors.onSurfaceVariant;
+        : code == 8 ? NotiqTheme.readReceipt(colors) : replied ? colors.primary : colors.onSurfaceVariant;
     final providerError = _clean(item['providerErrorMessage']);
     final localError = _clean(item['errorMessage']);
     final failure = providerError.isNotEmpty ? providerError : localError;
-    final subtitle = replied ? 'Campaign-linked conversation'
-        : code == 6 && failure.isNotEmpty ? failure : address;
+    final subtitle = replied ? 'Campaign-linked conversation' : address;
+    final rawTime = switch (code) {
+      8 => item['readAtUtc'],
+      5 => item['deliveredAtUtc'],
+      4 => item['sentAtUtc'],
+      3 => item['scheduledAtUtc'],
+      6 || 7 => item['updatedAt'],
+      _ => null,
+    };
+    final date = replied ? null : DateTime.tryParse(_clean(rawTime))?.toLocal();
+    final time = date == null ? null :
+      '${MaterialLocalizations.of(context).formatShortDate(date)} · ${TimeOfDay.fromDateTime(date).format(context)}';
     return Material(
       color: selected ? colors.primaryContainer.withValues(alpha: .35) : Colors.transparent,
       child: InkWell(
         onLongPress: onToggle,
-        onTap: selecting ? onToggle : null,
+        onTap: selecting ? onToggle : () => _showDetails(context, title, label, address, failure, time),
         child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
@@ -1318,7 +1352,12 @@ class _AudienceRecipientRow extends StatelessWidget {
           if (subtitle.isNotEmpty)
             Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: !replied && code == 6 ? colors.error : colors.onSurfaceVariant)),
+                color: colors.onSurfaceVariant)),
+          if (!replied && code == 6 && failure.isNotEmpty)
+            Text(failure, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.error)),
+          if (time != null)
+            Text(time, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall),
         ])),
         const SizedBox(width: 8),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -1331,4 +1370,46 @@ class _AudienceRecipientRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CampaignDetailsSkeleton extends StatelessWidget {
+  const _CampaignDetailsSkeleton();
+
+  Widget _bone(BuildContext context, double width, double height) => Container(
+    width: width, height: height,
+    decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(6)),
+  );
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Loading campaign details', liveRegion: true,
+    child: ExcludeSemantics(child: ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(children: [
+          _bone(context, 36, 36),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _bone(context, double.infinity, 16),
+            const SizedBox(height: 8), _bone(context, 100, 12),
+          ])),
+        ]),
+        const SizedBox(height: 20), _bone(context, double.infinity, 40),
+        const SizedBox(height: 20),
+        for (var i = 0; i < 2; i++) ...[
+          _bone(context, 110, 16),
+          const SizedBox(height: 12),
+          Row(children: [
+            for (var j = 0; j < 3; j++)
+              Expanded(child: Padding(padding: const EdgeInsets.only(right: 10),
+                child: _bone(context, double.infinity, 52))),
+          ]),
+          const SizedBox(height: 20),
+        ],
+        _bone(context, double.infinity, 140),
+      ],
+    )),
+  );
 }
