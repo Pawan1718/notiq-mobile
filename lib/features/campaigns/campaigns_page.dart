@@ -8,6 +8,7 @@ import 'campaign_repository.dart';
 import 'campaign_draft_page.dart';
 import 'campaign_saved_preview.dart';
 import 'campaign_audience_selection.dart';
+import 'campaign_organize_sheet.dart';
 import '../inbox/widgets/channel_badge.dart';
 
 const _campaignChannels = {4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
@@ -1175,13 +1176,18 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
           ),
       ),
       if (!_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
-        _AudienceActionBar(selection: _selection),
+        _AudienceActionBar(selection: _selection,
+          onOrganize: _selection.contactIds.isEmpty ? null : () async {
+            await showCampaignOrganizeSheet(context, _selection.contactIds,
+              _selection.items.where((item) => number(item['contactId']) <= 0).length);
+          }),
     ]);
   }
 }
 
 class _AudienceActionBar extends StatelessWidget {
-  const _AudienceActionBar({required this.selection});
+  const _AudienceActionBar({required this.selection, this.onOrganize});
+  final VoidCallback? onOrganize;
   final CampaignAudienceSelection selection;
 
   @override
@@ -1196,19 +1202,26 @@ class _AudienceActionBar extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(children: [
             for (final action in [
-              (Icons.campaign_outlined, 'Retarget'),
-              (Icons.folder_outlined, 'Organize'),
-              (Icons.person_add_alt_1_outlined, 'Assign'),
-              (Icons.more_horiz, 'More'),
+              (Icons.campaign_outlined, 'Retarget', null as VoidCallback?),
+              (Icons.folder_outlined, 'Organize', onOrganize),
+              (Icons.person_add_alt_1_outlined, 'Assign', null as VoidCallback?),
+              (Icons.more_horiz, 'More', null as VoidCallback?),
             ])
               Expanded(child: Tooltip(
-                message: '${action.$2} is not available yet',
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(action.$1, color: theme.disabledColor, size: 22),
-                  const SizedBox(height: 4),
-                  Text(action.$2, style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.disabledColor)),
-                ]),
+                message: action.$3 != null ? action.$2 : action.$2 == 'Organize'
+                    ? 'Select a linked contact' : '${action.$2} is not available yet',
+                child: InkWell(
+                  onTap: action.$3,
+                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(action.$1, color: action.$3 == null ? theme.disabledColor : theme.colorScheme.primary, size: 22),
+                      const SizedBox(height: 4),
+                      Text(action.$2, style: theme.textTheme.labelSmall?.copyWith(
+                        color: action.$3 == null ? theme.disabledColor : theme.colorScheme.primary)),
+                    ])),
+                ),
+              )),
+          ]),
               )),
           ]),
         ),
