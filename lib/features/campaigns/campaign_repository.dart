@@ -281,3 +281,33 @@ final filteredRecipientsProvider = FutureProvider.autoDispose.family<RecipientRe
 final campaignTimeZoneProvider = FutureProvider.autoDispose<String>(
   (ref) => ref.watch(campaignRepositoryProvider).campaignTimeZone(),
 );
+
+enum CampaignInsightFilter {
+  all('All recipients', null),
+  sent('Sent', 'sent'),
+  delivered('Delivered', 'delivered'),
+  read('Read', 'read'),
+  unread('Not read', 'unread'),
+  failed('Failed', 'failed'),
+  replies('Verified replies', null);
+
+  const CampaignInsightFilter(this.label, this.funnelStage);
+  final String label;
+  final String? funnelStage;
+}
+
+final campaignFunnelProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, int>(
+  (ref, id) => ref.watch(campaignRepositoryProvider).insightFunnel(id),
+);
+
+final campaignInsightRecipientsProvider = FutureProvider.autoDispose.family<RecipientReport,
+    ({int id, int page, String search, CampaignInsightFilter filter, int? status})>(
+  (ref, f) => ref.watch(campaignRepositoryProvider).recipients(f.id,
+      page: f.page, search: f.search, funnelStage: f.filter.funnelStage,
+      status: f.filter == CampaignInsightFilter.all ? f.status : null),
+);
+
+final campaignLinkedConversationsProvider = FutureProvider.autoDispose.family<Map<String, dynamic>,
+    ({int id, int page})>(
+  (ref, f) => ref.watch(campaignRepositoryProvider).linkedConversations(f.id, page: f.page),
+);
