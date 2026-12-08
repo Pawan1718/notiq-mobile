@@ -11,6 +11,7 @@ import 'campaign_audience_selection.dart';
 import 'campaign_organize_sheet.dart';
 import 'campaign_assign_sheet.dart';
 import 'campaign_retarget_sheet.dart';
+import 'campaign_more_sheet.dart';
 import '../inbox/widgets/channel_badge.dart';
 import '../../core/theme/notiq_theme.dart';
 import '../inbox/widgets/inbox_skeleton.dart';
@@ -442,6 +443,61 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
     }
   }
 
+  Future<void> _retryAllFailed() async {
+    if (busy) return;
+    final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Retry all eligible failed recipients?'),
+      content: const Text('This applies to the entire campaign, not only selected recipients. The server checks retry eligibility and consent.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm retry')),
+      ],
+    ));
+    if (accepted != true || !mounted || busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      final repository = ref.read(campaignRepositoryProvider);
+      final latest = await repository.detail(widget.id);
+      if (!mounted) return;
+      if (!latest.canRetry) throw StateError('Campaign is no longer eligible for retry.');
+      final result = await repository.retryAllFailed(widget.id);
+      if (!mounted) return;
+      if (number(result['campaignId']) != widget.id) throw StateError('Retry result not confirmed.');
+      ref.invalidate(campaignDetailProvider(widget.id));
+      ref.invalidate(filteredRecipientsProvider);
+      _invalidateInsights();
+      ref.invalidate(filteredCampaignsProvider);
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Retry result'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final entry in const [
+            ('Failed recipients found', 'failedRecipientsFound'),
+            ('Queued for retry', 'queuedForRetry'),
+            ('Automatic retry pending', 'automaticRetryPending'),
+            ('Consent blocked', 'consentBlocked'),
+            ('Contact blocked', 'contactBlocked'),
+            ('Skipped', 'skipped'),
+          ])
+            Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text('${entry.$1}: ${result[entry.$2] ?? '—'}')),
+          const SizedBox(height: 8),
+          const Text('Queued does not mean delivered.'),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done'))],
+      ));
+    } catch (_) {
+      if (mounted) {
+        _invalidateInsights();
+        ref.invalidate(campaignDetailProvider(widget.id));
+        ref.invalidate(filteredCampaignsProvider);
+        setState(() => error = 'Retry not confirmed. Refresh the campaign before trying again.');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> duplicate() async {
     if (busy) return;
     setState(() { busy = true; error = null; });
@@ -531,7 +587,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
         await duplicate();
         return;
       case _CampaignDetailAction.retry:
-        await runAction('Retry all eligible failed recipients', 'retry-failed');
+        await _retryAllFailed();
         return;
       case _CampaignDetailAction.reschedule:
         await reschedule();
@@ -630,7 +686,8 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
                   _CampaignOverview(item: item, funnel: funnel, counts: counts, onRefresh: _refresh,
                     onOpenAudience: _openAudience),
                   _CampaignRecipientsBody(id: widget.id, initialFilter: _audienceFilter,
-                    resetVersion: _audienceReset, refreshVersion: _refreshVersion, actionsEnabled: !busy && !result.isLoading),
+                    resetVersion: _audienceReset, refreshVersion: _refreshVersion, actionsEnabled: !busy && !result.isLoading,
+                    onRetryAll: item.canRetry ? _retryAllFailed : null),
                 ])),
               ],
             ),
@@ -905,7 +962,8 @@ class _CampaignRecipientsPageState extends ConsumerState<CampaignRecipientsPage>
 
 class _CampaignRecipientsBody extends ConsumerStatefulWidget {
   const _CampaignRecipientsBody({required this.id,
-    this.initialFilter = CampaignInsightFilter.all, this.resetVersion = 0, this.refreshVersion = 0, this.actionsEnabled = true});
+    this.initialFilter = CampaignInsightFilter.all, this.resetVersion = 0, this.refreshVersion = 0, this.actionsEnabled = true, this.onRetryAll});
+  final VoidCallback? onRetryAll;
   final int refreshVersion;
   final bool actionsEnabled;
   final int id;
@@ -1202,6 +1260,11 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
       ),
       if (widget.actionsEnabled && !keyboardOpen && !_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
         _AudienceActionBar(
+          onMore: campaign == null ? null : () async {
+            await showCampaignMoreSheet(context, campaign: campaign,
+              selection: _selection.items, replies: replies, onRetryAll: widget.onRetryAll);
+            if (mounted) setState(_selection.clear);
+          },
           onRetarget: campaign == null || campaign.isDraft ||
               campaignChannelNumber(campaign.raw['channel']) != 4 ||
               _selection.contactIds.isEmpty || _selection.contactIds.length > 10000
@@ -1232,8 +1295,8 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
 }
 
 class _AudienceActionBar extends StatelessWidget {
-  const _AudienceActionBar({this.onRetarget, this.onOrganize, this.onAssign});
-  final VoidCallback? onRetarget, onOrganize, onAssign;
+  const _AudienceActionBar({this.onRetarget, this.onOrganize, this.onAssign, this.onMore});
+  final VoidCallback? onRetarget, onOrganize, onAssign, onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -1249,7 +1312,7 @@ class _AudienceActionBar extends StatelessWidget {
               (Icons.campaign_outlined, 'Retarget', onRetarget),
               (Icons.folder_outlined, 'Organize', onOrganize),
               (Icons.person_add_alt_1_outlined, 'Assign', onAssign),
-              (Icons.more_horiz, 'More', null as VoidCallback?),
+              (Icons.more_horiz, 'More', onMore),
             ])
               Expanded(child: Tooltip(
                 message: action.$3 != null ? action.$2 : switch (action.$2) {
