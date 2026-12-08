@@ -9,6 +9,7 @@ import 'campaign_draft_page.dart';
 import 'campaign_saved_preview.dart';
 import 'campaign_audience_selection.dart';
 import 'campaign_organize_sheet.dart';
+import 'campaign_assign_sheet.dart';
 import '../inbox/widgets/channel_badge.dart';
 
 const _campaignChannels = {4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
@@ -1176,24 +1177,34 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
           ),
       ),
       if (!_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
-        _AudienceActionBar(selection: _selection,
+        _AudienceActionBar(
           onOrganize: _selection.contactIds.isEmpty ? null : () async {
             await showCampaignOrganizeSheet(context, _selection.contactIds,
               _selection.items.where((item) => number(item['contactId']) <= 0).length);
-          }),
+          },
+          onAssign: !replies || _selection.conversationIds.isEmpty ? null : () async {
+            final selected = <int, int>{
+              for (final item in _selection.items)
+                if (number(item['conversationId']) > 0 && number(item['contactId']) > 0)
+                  number(item['conversationId']): number(item['contactId']),
+            };
+            if (selected.isEmpty) return;
+            final completed = await showCampaignAssignSheet(context, selected, widget.id);
+            if (!mounted || completed == null) return;
+            setState(() => _selection.removeConversations(completed));
+          },
+        ),
     ]);
   }
 }
 
 class _AudienceActionBar extends StatelessWidget {
-  const _AudienceActionBar({required this.selection, this.onOrganize});
-  final VoidCallback? onOrganize;
-  final CampaignAudienceSelection selection;
+  const _AudienceActionBar({this.onOrganize, this.onAssign});
+  final VoidCallback? onOrganize, onAssign;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // Actions are connected in later phases. No mutation is exposed by this shell.
     return Material(
       color: theme.colorScheme.surface,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1204,12 +1215,15 @@ class _AudienceActionBar extends StatelessWidget {
             for (final action in [
               (Icons.campaign_outlined, 'Retarget', null as VoidCallback?),
               (Icons.folder_outlined, 'Organize', onOrganize),
-              (Icons.person_add_alt_1_outlined, 'Assign', null as VoidCallback?),
+              (Icons.person_add_alt_1_outlined, 'Assign', onAssign),
               (Icons.more_horiz, 'More', null as VoidCallback?),
             ])
               Expanded(child: Tooltip(
-                message: action.$3 != null ? action.$2 : action.$2 == 'Organize'
-                    ? 'Select a linked contact' : '${action.$2} is not available yet',
+                message: action.$3 != null ? action.$2 : switch (action.$2) {
+                  'Organize' => 'Select a linked contact',
+                  'Assign' => 'Select a verified replying conversation',
+                  _ => '${action.$2} is not available yet',
+                },
                 child: InkWell(
                   onTap: action.$3,
                   child: Padding(padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1220,8 +1234,6 @@ class _AudienceActionBar extends StatelessWidget {
                         color: action.$3 == null ? theme.disabledColor : theme.colorScheme.primary)),
                     ])),
                 ),
-              )),
-          ]),
               )),
           ]),
         ),
