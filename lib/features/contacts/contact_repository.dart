@@ -156,6 +156,35 @@ class ContactRepository {
   }
 }
 
+/// Confirm the saved audience is exactly the intended active contact set.
+/// Fail closed if pagination is inconsistent or the group was changed.
+Future<void> verifyRetargetGroup(ContactRepository repo, int groupId, Set<int> expected) async {
+  if (groupId <= 0 || expected.isEmpty || expected.length > 10000) {
+    throw StateError('Invalid follow-up audience.');
+  }
+  final found = <int>{};
+  int? pages;
+  for (var page = 1; page <= 501; page++) {
+    final result = await repo.list(page: page, groupId: groupId);
+    pages ??= result.totalPages;
+    if (result.totalPages != pages || pages > 500) {
+      throw StateError('Follow-up group changed. Review audience.');
+    }
+    for (final contact in result.items) {
+      if (!contact.active || !expected.contains(contact.id) || !found.add(contact.id)) {
+        throw StateError('Follow-up group changed. Review audience.');
+      }
+    }
+    if (page >= pages) {
+      if (found.length != expected.length) {
+        throw StateError('Follow-up group membership does not match selection.');
+      }
+      return;
+    }
+  }
+  throw StateError('Follow-up audience exceeds supported size.');
+}
+
 final contactListProvider =
     FutureProvider.autoDispose.family<ContactPage, ({int page, String search})>(
   (ref, filter) => ref
