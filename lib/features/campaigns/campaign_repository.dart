@@ -167,13 +167,16 @@ class CampaignRepository {
     return result.data!;
   }
 
-  Future<Map<String, dynamic>> linkedConversations(int id, {int page = 1}) async {
+  Future<Map<String, dynamic>> linkedConversations(int id, {int page = 1, int size = 20}) async {
     final result = await _api.get<Map<String, dynamic>>(
-      '/api/communication/insights/campaigns/$id/linked-conversations?page=$page&size=20',
+      '/api/communication/insights/campaigns/$id/linked-conversations?page=$page&size=$size',
       objectMap);
     if (result.data == null) throw const FormatException('Linked conversations unavailable');
     return result.data!;
   }
+
+  Future<Map<String, dynamic>> retryAllFailed(int id) =>
+      request('$campaignBase/campaigns/$id/retry-failed', {});
 
   Future<void> action(int id, String suffix,
       {Map<String, dynamic>? body, String method = 'POST'}) async {
