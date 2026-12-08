@@ -10,6 +10,7 @@ import 'campaign_saved_preview.dart';
 import 'campaign_audience_selection.dart';
 import 'campaign_organize_sheet.dart';
 import 'campaign_assign_sheet.dart';
+import 'campaign_retarget_sheet.dart';
 import '../inbox/widgets/channel_badge.dart';
 
 const _campaignChannels = {4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
@@ -1082,6 +1083,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
     super.build(context);
     final theme = Theme.of(context);
     final replies = filter == CampaignInsightFilter.replies;
+    final campaign = ref.watch(campaignDetailProvider(widget.id)).asData?.value;
     final filters = (id: widget.id, page: page, search: query, filter: filter, status: status);
     final linked = (id: widget.id, page: page);
     final funnel = ref.watch(campaignFunnelProvider(widget.id)).asData?.value;
@@ -1178,6 +1180,15 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
       ),
       if (!_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
         _AudienceActionBar(
+          onRetarget: campaign == null || campaign.isDraft ||
+              campaignChannelNumber(campaign.raw['channel']) != 4 ||
+              _selection.contactIds.isEmpty || _selection.contactIds.length > 10000
+              ? null : () async {
+            await showCampaignRetargetSheet(context, campaignId: widget.id,
+              contactIds: _selection.contactIds,
+              unlinkedCount: _selection.items.where((item) => number(item['contactId']) <= 0).length);
+            if (mounted) ref.invalidate(filteredCampaignsProvider);
+          },
           onOrganize: _selection.contactIds.isEmpty ? null : () async {
             await showCampaignOrganizeSheet(context, _selection.contactIds,
               _selection.items.where((item) => number(item['contactId']) <= 0).length);
@@ -1199,8 +1210,8 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
 }
 
 class _AudienceActionBar extends StatelessWidget {
-  const _AudienceActionBar({this.onOrganize, this.onAssign});
-  final VoidCallback? onOrganize, onAssign;
+  const _AudienceActionBar({this.onRetarget, this.onOrganize, this.onAssign});
+  final VoidCallback? onRetarget, onOrganize, onAssign;
 
   @override
   Widget build(BuildContext context) {
@@ -1213,13 +1224,14 @@ class _AudienceActionBar extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(children: [
             for (final action in [
-              (Icons.campaign_outlined, 'Retarget', null as VoidCallback?),
+              (Icons.campaign_outlined, 'Retarget', onRetarget),
               (Icons.folder_outlined, 'Organize', onOrganize),
               (Icons.person_add_alt_1_outlined, 'Assign', onAssign),
               (Icons.more_horiz, 'More', null as VoidCallback?),
             ])
               Expanded(child: Tooltip(
                 message: action.$3 != null ? action.$2 : switch (action.$2) {
+                  'Retarget' => 'Select 1–10,000 linked WhatsApp campaign contacts',
                   'Organize' => 'Select a linked contact',
                   'Assign' => 'Select a verified replying conversation',
                   _ => '${action.$2} is not available yet',
