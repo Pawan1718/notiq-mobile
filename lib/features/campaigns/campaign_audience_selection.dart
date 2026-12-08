@@ -59,5 +59,11 @@ class CampaignAudienceSelection {
     }
   }
 
+  void removeConversations(Set<int> ids) {
+    for (final id in ids) {
+      _items.remove('conversation:$id');
+    }
+  }
+
   void clear() => _items.clear();
 }
