@@ -87,6 +87,48 @@ class ContactRepository {
     final result = await api.mutate<int>('/api/communication/consents/bulk-update','POST',(v) => (v as num).toInt(),payload:{'consentIds':ids,'isAllowed':allowed,'reason':reason});
     if (result.data == null) throw StateError('Bulk consent not confirmed');
   }
+  /// Create a group and use its returned ID, never infer it from the name.
+  Future<Map<String, dynamic>> createGroup(String name) async {
+    final result = await api.mutate<Map<String, dynamic>>(
+      '$contactsPath/groups', 'POST',
+      (raw) => Map<String, dynamic>.from(raw as Map),
+      payload: {'name': name.trim(), 'description': ''},
+    );
+    final data = result.data;
+    if (data == null || data['id'] is! int || (data['id'] as int) <= 0) {
+      throw const FormatException('Group creation not confirmed');
+    }
+    return data;
+  }
+
+  /// Additive membership endpoints do not rewrite any contact profile fields.
+  Future<({int added, int skipped})> addMembers({
+    required bool group, required int targetId, required Set<int> contactIds,
+  }) async {
+    if (targetId <= 0 || contactIds.isEmpty || contactIds.length > 10000 ||
+        contactIds.any((id) => id <= 0)) {
+      throw ArgumentError('Select between 1 and 10,000 linked contacts.');
+    }
+    final type = group ? 'groups' : 'tags';
+    final result = await api.mutate<Map<String, dynamic>>(
+      '$contactsPath/$type/$targetId/members', 'POST',
+      (raw) => Map<String, dynamic>.from(raw as Map),
+      payload: {'contactIds': contactIds.toList()},
+    );
+    final data = result.data;
+    if (data == null || data[group ? 'groupId' : 'tagId'] != targetId ||
+        data['requestedCount'] != contactIds.length ||
+        data['addedCount'] is! int || data['skippedCount'] is! int) {
+      throw const FormatException('Membership response not confirmed');
+    }
+    final added = data['addedCount'] as int;
+    final skipped = data['skippedCount'] as int;
+    if (added < 0 || skipped < 0 || added + skipped != contactIds.length) {
+      throw const FormatException('Membership counts not confirmed');
+    }
+    return (added: added, skipped: skipped);
+  }
+
   Future<void> addToGroup(int contactId, int groupId) async {
     final result = await api.mutate<int>(
       '$contactsPath/groups/$groupId/members',
