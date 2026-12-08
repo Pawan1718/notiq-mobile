@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/widgets/notiq_pagination.dart';
 import 'campaign_repository.dart';
 import 'campaign_draft_page.dart';
+import 'campaign_saved_preview.dart';
 import '../inbox/widgets/channel_badge.dart';
 
 const _campaignChannels = {4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
@@ -384,6 +385,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
 
   void _invalidateInsights() {
     ref.invalidate(campaignFunnelProvider(widget.id));
+    ref.invalidate(campaignCostsProvider(widget.id));
     ref.invalidate(campaignInsightRecipientsProvider);
     ref.invalidate(campaignLinkedConversationsProvider);
   }
@@ -467,6 +469,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
     ref.invalidate(filteredRecipientsProvider);
     ref.invalidate(campaignInsightRecipientsProvider);
     ref.invalidate(campaignLinkedConversationsProvider);
+    ref.invalidate(campaignCostsProvider(widget.id));
     try {
       await Future.wait<Object?>([
         ref.refresh(campaignDetailProvider(widget.id).future),
@@ -699,7 +702,7 @@ class _CampaignDetailHeader extends StatelessWidget {
 }
 
 /// The funnel is the same reconciled source used by Web Insights.
-class _CampaignOverview extends StatelessWidget {
+class _CampaignOverview extends ConsumerWidget {
   const _CampaignOverview({required this.item, required this.funnel,
     required this.onRefresh, required this.onOpenAudience});
   final CampaignDetail item;
@@ -740,7 +743,7 @@ class _CampaignOverview extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final total = _count('targeted', 'totalRecipients');
     final pending = _count('notConfirmed');
@@ -807,9 +810,64 @@ class _CampaignOverview extends StatelessWidget {
             const SizedBox(height: 12),
             Text('Last synced ${MaterialLocalizations.of(context).formatShortDate(refreshed)} · ${TimeOfDay.fromDateTime(refreshed).format(context)}', style: small),
           ],
+          const Divider(height: 28),
+          CampaignSavedPreview(item: item),
+          const Divider(height: 28),
+          _CampaignEstimatedCost(id: item.id),
+          const Divider(height: 24),
+          CampaignSavedInformation(item: item),
         ],
       ),
     );
+  }
+}
+
+class _CampaignEstimatedCost extends ConsumerWidget {
+  const _CampaignEstimatedCost({required this.id});
+  final int id;
+
+  String _amount(Object? value) {
+    final amount = value is num ? value : num.tryParse('$value');
+    if (amount == null || !amount.isFinite) return '—';
+    return amount.toStringAsFixed(4).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final costs = ref.watch(campaignCostsProvider(id));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Estimated cost', style: theme.textTheme.titleMedium),
+      const SizedBox(height: 8),
+      costs.when(
+        loading: () => const LinearProgressIndicator(minHeight: 2),
+        error: (_, __) => Row(children: [
+          const Expanded(child: Text('Cost data unavailable')),
+          TextButton(onPressed: () => ref.invalidate(campaignCostsProvider(id)),
+            child: const Text('Retry')),
+        ]),
+        data: (data) {
+          final currencies = (data['currencies'] as List? ?? const []).map(objectMap).toList();
+          if (currencies.isEmpty) {
+            return const Text('No positive estimated costs recorded.');
+          }
+          return Column(children: [
+            for (final entry in currencies)
+              Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  Expanded(child: Text('${number(entry['billableLogCount'])} cost-recorded logs',
+                    style: theme.textTheme.bodySmall)),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text('${entry['currency'] ?? ''} ${_amount(entry['estimatedCost'])}'.trim(),
+                    textAlign: TextAlign.end, style: theme.textTheme.titleMedium)),
+                ]),
+              ),
+          ]);
+        },
+      ),
+      const SizedBox(height: 6),
+      Text('Estimated Notiq log cost. Not Meta billed amount.', style: theme.textTheme.bodySmall),
+    ]);
   }
 }
 
