@@ -73,6 +73,10 @@ class RecipientReport {
           .map(objectMap)
           .toList();
   int get totalPages => number(objectMap(raw['recipients'])['totalPages']);
+  int? get totalCount {
+    final value = objectMap(raw['recipients'])['totalCount'];
+    return value is num ? value.toInt() : int.tryParse('$value');
+  }
   factory RecipientReport.fromJson(Object? value) =>
       RecipientReport(objectMap(value));
 }
