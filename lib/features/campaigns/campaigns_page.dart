@@ -784,8 +784,12 @@ class _CampaignOverview extends ConsumerWidget {
   final ValueChanged<CampaignInsightFilter> onOpenAudience;
 
   Map<String, dynamic>? get live => funnel?.asData?.value;
-  Object? _count(String key, [String? fallback]) =>
-      (key == 'verifiedReplies' || key == 'notConfirmed' ? live?[key] : counts?.asData?.value[key]);
+  Object? _count(String key, [String? fallback]) {
+    if (key == 'verifiedReplies' || key == 'notConfirmed') {
+      return live?[key];
+    }
+    return counts?.asData?.value[key];
+  }
 
   Widget _metric(BuildContext context, String label, Object? value,
       CampaignInsightFilter filter, IconData icon, {bool failure = false}) {
