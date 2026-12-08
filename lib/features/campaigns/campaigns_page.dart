@@ -7,6 +7,7 @@ import '../../core/widgets/notiq_pagination.dart';
 import 'campaign_repository.dart';
 import 'campaign_draft_page.dart';
 import 'campaign_saved_preview.dart';
+import 'campaign_audience_selection.dart';
 import '../inbox/widgets/channel_badge.dart';
 
 const _campaignChannels = {4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
@@ -908,12 +909,14 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
   late CampaignInsightFilter filter = widget.initialFilter;
   final _search = TextEditingController();
   Timer? _debounce;
+  final _selection = CampaignAudienceSelection();
 
   @override
   void didUpdateWidget(covariant _CampaignRecipientsBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.resetVersion != widget.resetVersion || oldWidget.id != widget.id) {
       _debounce?.cancel();
+      _selection.clear();
       filter = widget.initialFilter;
       page = 1;
       query = '';
@@ -933,6 +936,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
     if (filter == next && status == null) return;
     _debounce?.cancel();
     setState(() {
+      _selection.clear();
       filter = next;
       page = 1;
       status = null;
@@ -946,12 +950,12 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
     if (!mounted || filter == CampaignInsightFilter.replies) return;
     final next = value.trim();
     if (next == query) return;
-    setState(() { query = next; page = 1; });
+    setState(() { _selection.clear(); query = next; page = 1; });
   }
 
   void _onSearch(String value) {
     _debounce?.cancel();
-    setState(() {});
+    setState(() { _selection.clear(); });
     _debounce = Timer(const Duration(milliseconds: 350), () => _applySearch(value));
   }
 
@@ -981,6 +985,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
     if (!mounted || selected == null) return;
     _debounce?.cancel();
     setState(() {
+      _selection.clear();
       if (filter == CampaignInsightFilter.replies) _search.clear();
       filter = CampaignInsightFilter.all;
       status = selected == 0 ? null : selected;
@@ -1016,7 +1021,10 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
     final theme = Theme.of(context);
     final label = replies ? 'linked customers' : 'recipients';
     return RefreshIndicator(
-      onRefresh: refresh,
+      onRefresh: () async {
+        setState(_selection.clear);
+        await refresh();
+      },
       child: ListView.separated(
         key: ValueKey((filter, status, query, page)),
         physics: const AlwaysScrollableScrollPhysics(),
@@ -1030,6 +1038,19 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(total == null ? '${items.length} $label on this page' : '$total $label',
                   style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                if (!_selection.isEmpty)
+                  Row(children: [
+                    IconButton(tooltip: 'Clear selection', icon: const Icon(Icons.close),
+                      onPressed: () => setState(_selection.clear)),
+                    Expanded(child: Text('${_selection.count} selected',
+                      style: theme.textTheme.titleSmall)),
+                    TextButton(
+                      onPressed: items.any((item) => CampaignAudienceSelection.keyOf(item, replied: replies) != null)
+                          ? () => setState(() => _selection.togglePage(items, replied: replies)) : null,
+                      child: Text(_selection.allOnPage(items, replied: replies)
+                          ? 'Deselect page' : 'Select all on page'),
+                    ),
+                  ]),
                 if (items.isEmpty)
                   Padding(padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Text(replies ? 'No verified replies yet' : 'No matching recipients')),
@@ -1040,7 +1061,15 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
             return NotiqPagination(page: page, totalPages: totalPages,
               onPageChanged: (value) => setState(() => page = value));
           }
-          return _AudienceRecipientRow(item: items[index - 1], replied: replies);
+          final item = items[index - 1];
+          final valid = CampaignAudienceSelection.keyOf(item, replied: replies) != null;
+          return _AudienceRecipientRow(
+            item: item, replied: replies,
+            selecting: !_selection.isEmpty,
+            selected: _selection.contains(item, replied: replies),
+            onToggle: valid && _search.text.trim() == query
+                ? () => setState(() => _selection.toggle(item, replied: replies)) : null,
+          );
         },
       ),
     );
@@ -1145,14 +1174,55 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
             ),
           ),
       ),
+      if (!_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
+        _AudienceActionBar(selection: _selection),
     ]);
   }
 }
 
+class _AudienceActionBar extends StatelessWidget {
+  const _AudienceActionBar({required this.selection});
+  final CampaignAudienceSelection selection;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    // Actions are connected in later phases. No mutation is exposed by this shell.
+    return Material(
+      color: theme.colorScheme.surface,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(children: [
+            for (final action in [
+              (Icons.campaign_outlined, 'Retarget'),
+              (Icons.folder_outlined, 'Organize'),
+              (Icons.person_add_alt_1_outlined, 'Assign'),
+              (Icons.more_horiz, 'More'),
+            ])
+              Expanded(child: Tooltip(
+                message: '${action.$2} is not available yet',
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(action.$1, color: theme.disabledColor, size: 22),
+                  const SizedBox(height: 4),
+                  Text(action.$2, style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.disabledColor)),
+                ]),
+              )),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
 class _AudienceRecipientRow extends StatelessWidget {
-  const _AudienceRecipientRow({required this.item, required this.replied});
+  const _AudienceRecipientRow({required this.item, required this.replied,
+    required this.selecting, required this.selected, required this.onToggle});
   final Map<String, dynamic> item;
-  final bool replied;
+  final bool replied, selecting, selected;
+  final VoidCallback? onToggle;
 
   String _clean(Object? value) => value?.toString().trim() ?? '';
 
@@ -1191,9 +1261,17 @@ class _AudienceRecipientRow extends StatelessWidget {
     final failure = providerError.isNotEmpty ? providerError : localError;
     final subtitle = replied ? 'Campaign-linked conversation'
         : code == 6 && failure.isNotEmpty ? failure : address;
-    return Padding(
+    return Material(
+      color: selected ? colors.primaryContainer.withValues(alpha: .35) : Colors.transparent,
+      child: InkWell(
+        onLongPress: onToggle,
+        onTap: selecting ? onToggle : null,
+        child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        if (selecting)
+          Checkbox(value: selected, onChanged: onToggle == null ? null : (_) => onToggle!())
+        else
         CircleAvatar(radius: 19, backgroundColor: colors.primaryContainer,
           child: Text(initials, style: TextStyle(color: colors.onPrimaryContainer, fontSize: 12))),
         const SizedBox(width: 10),
@@ -1212,6 +1290,8 @@ class _AudienceRecipientRow extends StatelessWidget {
           Text(label, style: theme.textTheme.labelSmall?.copyWith(color: statusColor)),
         ]),
       ]),
+        ),
+      ),
     );
   }
 }
