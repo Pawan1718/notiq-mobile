@@ -393,7 +393,11 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
       await ref
           .read(campaignRepositoryProvider)
           .action(widget.id, suffix, body: body);
-      ref.invalidate(campaignDetailProvider(widget.id));
+      if (mounted) {
+        ref.invalidate(campaignDetailProvider(widget.id));
+        ref.invalidate(filteredRecipientsProvider);
+        ref.invalidate(filteredCampaignsProvider);
+      }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {
@@ -433,140 +437,311 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> {
         body: {'scheduledAtUtc': local.toUtc().toIso8601String()});
   }
 
+  Future<void> _refresh() async {
+    if (busy) return;
+    ref.invalidate(filteredRecipientsProvider);
+    try {
+      await ref.refresh(campaignDetailProvider(widget.id).future);
+    } catch (_) {
+      // The detail provider renders its own error and retry state.
+    }
+  }
+
+  Future<void> _deleteDraft() async {
+    if (busy || !await confirm('Delete draft') || !mounted || busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      await ref.read(campaignRepositoryProvider)
+          .action(widget.id, 'draft', method: 'DELETE');
+      if (mounted) {
+        ref.invalidate(filteredCampaignsProvider);
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _handleMenu(_CampaignDetailAction action, CampaignDetail item) async {
+    if (busy) return;
+    switch (action) {
+      case _CampaignDetailAction.refresh:
+        await _refresh();
+        return;
+      case _CampaignDetailAction.edit:
+        await Navigator.of(context, rootNavigator: true).push<void>(
+          MaterialPageRoute(builder: (_) => CampaignDraftPage(id: item.id, existing: item)),
+        );
+        if (mounted) await _refresh();
+        return;
+      case _CampaignDetailAction.publish:
+        await runAction('Publish draft', 'draft/publish');
+        return;
+      case _CampaignDetailAction.delete:
+        await _deleteDraft();
+        return;
+      case _CampaignDetailAction.duplicate:
+        await duplicate();
+        return;
+      case _CampaignDetailAction.retry:
+        await runAction('Retry failed recipients', 'retry-failed');
+        return;
+      case _CampaignDetailAction.reschedule:
+        await reschedule();
+        return;
+      case _CampaignDetailAction.cancel:
+        await runAction('Cancel campaign', 'cancel',
+            body: {'reason': 'Cancelled from Notiq mobile'});
+        return;
+    }
+  }
+
+  PopupMenuItem<_CampaignDetailAction> _menuItem(
+      _CampaignDetailAction action, IconData icon, String label) =>
+      PopupMenuItem(
+        value: action,
+        child: Row(children: [
+          Icon(icon, size: 20),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label)),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final result = ref.watch(campaignDetailProvider(widget.id));
-    return Scaffold(
-        appBar: AppBar(title: const Text('Campaign details')),
-        body: result.when(
-          loading: () => const NotiqPageState.loading(),
-          error: (e, _) => Center(
+    final item = result.asData?.value;
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Campaign details'),
+          actions: [
+            if (item != null)
+              PopupMenuButton<_CampaignDetailAction>(
+                enabled: !busy,
+                tooltip: 'Campaign actions',
+                icon: const Icon(Icons.more_vert),
+                onSelected: (action) => _handleMenu(action, item),
+                itemBuilder: (_) => [
+                  _menuItem(_CampaignDetailAction.refresh, Icons.refresh, 'Refresh'),
+                  if (item.canEditDraft)
+                    _menuItem(_CampaignDetailAction.edit, Icons.edit_outlined, 'Edit draft'),
+                  if (item.canPublish)
+                    _menuItem(_CampaignDetailAction.publish, Icons.send_outlined, 'Publish draft'),
+                  if (item.canDuplicate)
+                    _menuItem(_CampaignDetailAction.duplicate, Icons.copy_outlined, 'Duplicate'),
+                  if (item.canRetry)
+                    _menuItem(_CampaignDetailAction.retry, Icons.refresh, 'Retry failed'),
+                  if (item.canReschedule)
+                    _menuItem(_CampaignDetailAction.reschedule, Icons.schedule, 'Reschedule'),
+                  if (item.canCancel)
+                    _menuItem(_CampaignDetailAction.cancel, Icons.cancel_outlined, 'Cancel campaign'),
+                  if (item.canDeleteDraft)
+                    _menuItem(_CampaignDetailAction.delete, Icons.delete_outline, 'Delete draft'),
+                ],
+              ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: result.when(
+            loading: () => const NotiqPageState.loading(),
+            error: (e, _) => Center(
               child: TextButton(
-                  onPressed: () =>
-                      ref.invalidate(campaignDetailProvider(widget.id)),
-                  child: Text('Retry: $e'))),
-          data: (item) =>
-              ListView(padding: const EdgeInsets.all(16), children: [
-            Text(item.name, style: Theme.of(context).textTheme.headlineSmall),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: NotiqStatusChip(
-                label: item.status.toLowerCase() == 'completedwithfailures'
-                    ? 'Completed with failures' : item.status,
+                onPressed: _refresh,
+                child: const Text('Could not load campaign. Retry'),
               ),
             ),
-            const SizedBox(height: 20),
-            Text('Delivery overview',
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
+            data: (item) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final metric in [
-                  ('Recipients', 'totalRecipients'),
-                  ('Queued', 'queuedCount'),
-                  ('Sent', 'sentCount'),
-                  ('Delivered', 'deliveredCount'),
-                  ('Read', 'readCount'),
-                  ('Failed', 'failedCount'),
-                ])
-                  SizedBox(
-                    width: (MediaQuery.sizeOf(context).width - 42) / 2,
-                    child: Card(
-                      margin: EdgeInsets.zero,
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('${number(item.raw[metric.$2])}',
-                                style: Theme.of(context).textTheme.headlineSmall),
-                            const SizedBox(height: 5),
-                            Text(metric.$1,
-                                style: Theme.of(context).textTheme.bodySmall),
-                          ],
-                        ),
+                _CampaignDetailHeader(item: item),
+                const TabBar(tabs: [
+                  Tab(text: 'Overview'),
+                  Tab(text: 'Audience'),
+                ]),
+                if (busy || result.isRefreshing)
+                  const LinearProgressIndicator(minHeight: 2),
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+                    child: Row(children: [
+                      Expanded(child: Text(error!,
+                        style: TextStyle(color: Theme.of(context).colorScheme.error))),
+                      IconButton(
+                        tooltip: 'Dismiss error',
+                        onPressed: () => setState(() => error = null),
+                        icon: const Icon(Icons.close),
                       ),
-                    ),
+                    ]),
                   ),
+                Expanded(child: TabBarView(children: [
+                  _CampaignOverview(item: item, onRefresh: _refresh),
+                  _CampaignRecipientsBody(id: widget.id),
+                ])),
               ],
             ),
-            const SizedBox(height: 22),
-            Text('Manage campaign',
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            if (error != null)
-              Text(error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            FilledButton.tonal(
-                onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                        builder: (_) => CampaignRecipientsPage(id: widget.id))),
-                child: const Text('Recipient report')),
-            if (item.canEditDraft)
-              FilledButton.tonal(
-                  onPressed: () async {
-                    await Navigator.of(context, rootNavigator: true).push<void>(
-                        MaterialPageRoute<void>(
-                            builder: (_) => CampaignDraftPage(
-                                id: item.id, existing: item)));
-                    ref.invalidate(campaignDetailProvider(widget.id));
-                  },
-                  child: const Text('Edit draft')),
-            if (item.canPublish)
-              FilledButton(
-                  onPressed: busy
-                      ? null
-                      : () => runAction('Publish draft', 'draft/publish'),
-                  child: const Text('Publish draft')),
-            if (item.canDeleteDraft)
-              OutlinedButton(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          if (!await confirm('Delete draft') || !mounted || busy) return;
-                          setState(() => busy = true);
-                          try {
-                            await ref
-                                .read(campaignRepositoryProvider)
-                                .action(widget.id, 'draft', method: 'DELETE');
-                            if (context.mounted) Navigator.pop(context);
-                          } catch (e) {
-                            if (mounted) setState(() => error = '$e');
-                          } finally {
-                            if (mounted) setState(() => busy = false);
-                          }
-                        },
-                  child: const Text('Delete draft')),
-            if (item.canDuplicate)
-              OutlinedButton(
-                  onPressed: busy
-                      ? null
-                      : duplicate,
-                  child: const Text('Duplicate')),
-            if (item.canRetry)
-              OutlinedButton(
-                  onPressed: busy
-                      ? null
-                      : () =>
-                          runAction('Retry failed recipients', 'retry-failed'),
-                  child: const Text('Retry failed')),
-            if (item.canReschedule)
-              OutlinedButton(
-                  onPressed: busy ? null : reschedule,
-                  child: const Text('Reschedule')),
-            if (item.canCancel)
-              OutlinedButton(
-                  onPressed: busy
-                      ? null
-                      : () => runAction('Cancel campaign', 'cancel',
-                          body: {'reason': 'Cancelled from Notiq mobile'}),
-                  child: const Text('Cancel campaign')),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _CampaignDetailAction {
+  refresh, edit, publish, delete, duplicate, retry, reschedule, cancel,
+}
+
+class _CampaignDetailHeader extends StatelessWidget {
+  const _CampaignDetailHeader({required this.item});
+  final CampaignDetail item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final channel = campaignChannelNumber(item.raw['channel']);
+    final channelLabel = _campaignChannels[channel] ?? 'Unknown channel';
+    final created = DateTime.tryParse('${item.raw['createdAt'] ?? item.raw['createdAtUtc']}')?.toLocal();
+    final dateLabel = created == null ? null :
+        '${MaterialLocalizations.of(context).formatShortDate(created)} · ${TimeOfDay.fromDateTime(created).format(context)}';
+    final status = item.status.trim();
+    final normalized = status.toLowerCase();
+    final failed = number(item.raw['failedCount']);
+    final label = switch (normalized) {
+      'completedwithfailures' => failed > 0 ? 'Completed' : 'Completed with failures',
+      'processing' || 'running' => 'Running',
+      'completed' => 'Completed',
+      'cancelled' || 'canceled' => 'Cancelled',
+      'draft' => 'Draft',
+      'queued' => 'Queued',
+      'scheduled' => 'Scheduled',
+      '' => 'Unknown',
+      _ => status,
+    };
+    final secondary = theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (channel == 4)
+          const ChannelBadge(channel: 4, size: 32)
+        else
+          SizedBox.square(
+            dimension: 32,
+            child: Icon(
+              switch (channel) {
+                2 => Icons.email_outlined,
+                3 => Icons.sms_outlined,
+                _ => Icons.campaign_outlined,
+              },
+              color: colors.onSurfaceVariant,
+              semanticLabel: channelLabel,
+            ),
+          ),
+        const SizedBox(width: 10),
+        Expanded(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(item.name.trim().isEmpty ? 'Campaign' : item.name,
+              maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 3),
+            Text([channelLabel, if (dateLabel != null) dateLabel].join(' · '),
+              style: secondary),
+            const SizedBox(height: 5),
+            Wrap(spacing: 8, runSpacing: 3, crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                NotiqStatusChip(label: label),
+                if (failed > 0)
+                  Text('$failed failed',
+                    style: secondary?.copyWith(color: colors.error, fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ],
+        )),
+      ]),
+    );
+  }
+}
+
+/// Phase 1 uses the original detail counters. Reconciled funnel metrics and
+/// metric-to-audience navigation are introduced together in phase 2.
+class _CampaignOverview extends StatelessWidget {
+  const _CampaignOverview({required this.item, required this.onRefresh});
+  final CampaignDetail item;
+  final Future<void> Function() onRefresh;
+
+  Widget _metric(BuildContext context, String label, String key, {bool failure = false}) {
+    final theme = Theme.of(context);
+    final value = item.raw[key];
+    return Expanded(child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(value == null ? '—' : '${number(value)}',
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: failure && number(value) > 0 ? theme.colorScheme.error : null,
+            )),
+          const SizedBox(height: 3),
+          Text(label, style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant)),
+        ],
+      ),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final total = item.raw['totalRecipients'];
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView(
+        key: const PageStorageKey('campaign-overview'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        children: [
+          Text('Performance', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 10),
+          Row(children: [
+            Icon(Icons.people_outline, color: theme.colorScheme.primary),
+            const SizedBox(width: 12),
+            Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(total == null ? '—' : '${number(total)}',
+                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+                Text('Total recipients', style: theme.textTheme.bodySmall),
+              ],
+            )),
           ]),
-        ));
+          const SizedBox(height: 12),
+          Row(children: [
+            _metric(context, 'Sent', 'sentCount'),
+            _metric(context, 'Delivered', 'deliveredCount'),
+            _metric(context, 'Failed', 'failedCount', failure: true),
+          ]),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 12),
+            child: Text(item.raw['queuedCount'] == null ? 'Queued: —' :
+              '${number(item.raw['queuedCount'])} queued',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ),
+          const Divider(),
+          const SizedBox(height: 8),
+          Text('Engagement', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Row(children: [
+            _metric(context, 'Read', 'readCount'),
+          ]),
+        ],
+      ),
+    );
   }
 }
 
@@ -578,19 +753,34 @@ class CampaignRecipientsPage extends ConsumerStatefulWidget {
       _CampaignRecipientsPageState();
 }
 
-class _CampaignRecipientsPageState
-    extends ConsumerState<CampaignRecipientsPage> {
+class _CampaignRecipientsPageState extends ConsumerState<CampaignRecipientsPage> {
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Recipient report')),
+    body: _CampaignRecipientsBody(id: widget.id),
+  );
+}
+
+class _CampaignRecipientsBody extends ConsumerStatefulWidget {
+  const _CampaignRecipientsBody({required this.id});
+  final int id;
+  @override
+  ConsumerState<_CampaignRecipientsBody> createState() => _CampaignRecipientsBodyState();
+}
+
+class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody>
+    with AutomaticKeepAliveClientMixin<_CampaignRecipientsBody> {
+  @override
+  bool get wantKeepAlive => true;
   int page = 1;
   String query = '';
   int? status;
   ({int id, int page, String search, int? status}) get filters => (id: widget.id, page: page, search: query, status: status);
   @override
   Widget build(BuildContext context) {
-    final report =
-        ref.watch(filteredRecipientsProvider(filters));
-    return Scaffold(
-        appBar: AppBar(title: const Text('Recipient report')),
-        body: Column(children: [
+    super.build(context);
+    final report = ref.watch(filteredRecipientsProvider(filters));
+    return Column(children: [
           Padding(padding: const EdgeInsets.all(12), child: TextField(textInputAction: TextInputAction.search,
             decoration: const InputDecoration(labelText: 'Search recipients', prefixIcon: Icon(Icons.search)),
             onSubmitted: (v) => setState(() { query = v.trim(); page = 1; }))),
@@ -645,6 +835,6 @@ class _CampaignRecipientsPageState
                   icon: const Icon(Icons.chevron_right)),
             ]),
           ]),
-        )),]));
+        )),]);
   }
 }
