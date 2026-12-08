@@ -149,6 +149,13 @@ class CampaignRepository {
     return result.data!;
   }
 
+  Future<Map<String, dynamic>> campaignCosts(int id) async {
+    final result = await _api.get<Map<String, dynamic>>(
+      '$campaignBase/campaigns/$id/costs', objectMap);
+    if (result.data == null) throw const FormatException('Campaign costs unavailable');
+    return result.data!;
+  }
+
   Future<Map<String, dynamic>> insightFunnel(int id) async {
     final result = await _api.get<Map<String, dynamic>>(
       '/api/communication/insights/campaigns/$id/funnel', objectMap);
@@ -310,4 +317,8 @@ final campaignInsightRecipientsProvider = FutureProvider.autoDispose.family<Reci
 final campaignLinkedConversationsProvider = FutureProvider.autoDispose.family<Map<String, dynamic>,
     ({int id, int page})>(
   (ref, f) => ref.watch(campaignRepositoryProvider).linkedConversations(f.id, page: f.page),
+);
+
+final campaignCostsProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, int>(
+  (ref, id) => ref.watch(campaignRepositoryProvider).campaignCosts(id),
 );
