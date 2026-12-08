@@ -140,12 +140,27 @@ class CampaignRepository {
     return result.data!;
   }
 
-  Future<RecipientReport> recipients(int id, {int page = 1, String search = '', int? status}) async {
-    final query = Uri(queryParameters: {'pageNumber': '$page', 'pageSize': '20', if (search.trim().isNotEmpty) 'search': search.trim(), if (status != null) 'status': '$status'}).query;
+  Future<RecipientReport> recipients(int id, {int page = 1, String search = '', int? status, String? funnelStage}) async {
+    final query = Uri(queryParameters: {'pageNumber': '$page', 'pageSize': '20', if (search.trim().isNotEmpty) 'search': search.trim(), if (status != null && funnelStage == null) 'status': '$status', if (funnelStage != null) 'funnelStage': funnelStage}).query;
     final result = await _api.get<RecipientReport>(
         '$campaignBase/campaigns/$id/recipients?$query',
         RecipientReport.fromJson);
     if (result.data == null) throw const FormatException('Recipients missing');
+    return result.data!;
+  }
+
+  Future<Map<String, dynamic>> insightFunnel(int id) async {
+    final result = await _api.get<Map<String, dynamic>>(
+      '/api/communication/insights/campaigns/$id/funnel', objectMap);
+    if (result.data == null) throw const FormatException('Campaign funnel unavailable');
+    return result.data!;
+  }
+
+  Future<Map<String, dynamic>> linkedConversations(int id, {int page = 1}) async {
+    final result = await _api.get<Map<String, dynamic>>(
+      '/api/communication/insights/campaigns/$id/linked-conversations?page=$page&size=20',
+      objectMap);
+    if (result.data == null) throw const FormatException('Linked conversations unavailable');
     return result.data!;
   }
 
