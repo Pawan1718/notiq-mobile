@@ -87,6 +87,48 @@ class ContactRepository {
     final result = await api.mutate<int>('/api/communication/consents/bulk-update','POST',(v) => (v as num).toInt(),payload:{'consentIds':ids,'isAllowed':allowed,'reason':reason});
     if (result.data == null) throw StateError('Bulk consent not confirmed');
   }
+  /// Create a group and use its returned ID, never infer it from the name.
+  Future<Map<String, dynamic>> createGroup(String name) async {
+    final result = await api.mutate<Map<String, dynamic>>(
+      '$contactsPath/groups', 'POST',
+      (raw) => Map<String, dynamic>.from(raw as Map),
+      payload: {'name': name.trim(), 'description': ''},
+    );
+    final data = result.data;
+    if (data == null || data['id'] is! int || (data['id'] as int) <= 0) {
+      throw const FormatException('Group creation not confirmed');
+    }
+    return data;
+  }
+
+  /// Additive membership endpoints do not rewrite any contact profile fields.
+  Future<({int added, int skipped})> addMembers({
+    required bool group, required int targetId, required Set<int> contactIds,
+  }) async {
+    if (targetId <= 0 || contactIds.isEmpty || contactIds.length > 10000 ||
+        contactIds.any((id) => id <= 0)) {
+      throw ArgumentError('Select between 1 and 10,000 linked contacts.');
+    }
+    final type = group ? 'groups' : 'tags';
+    final result = await api.mutate<Map<String, dynamic>>(
+      '$contactsPath/$type/$targetId/members', 'POST',
+      (raw) => Map<String, dynamic>.from(raw as Map),
+      payload: {'contactIds': contactIds.toList()},
+    );
+    final data = result.data;
+    if (data == null || data[group ? 'groupId' : 'tagId'] != targetId ||
+        data['requestedCount'] != contactIds.length ||
+        data['addedCount'] is! int || data['skippedCount'] is! int) {
+      throw const FormatException('Membership response not confirmed');
+    }
+    final added = data['addedCount'] as int;
+    final skipped = data['skippedCount'] as int;
+    if (added < 0 || skipped < 0 || added + skipped != contactIds.length) {
+      throw const FormatException('Membership counts not confirmed');
+    }
+    return (added: added, skipped: skipped);
+  }
+
   Future<void> addToGroup(int contactId, int groupId) async {
     final result = await api.mutate<int>(
       '$contactsPath/groups/$groupId/members',
@@ -112,6 +154,35 @@ class ContactRepository {
         payload: payload);
     if (result.data == null) throw StateError('Contact save not confirmed');
   }
+}
+
+/// Confirm the saved audience is exactly the intended active contact set.
+/// Fail closed if pagination is inconsistent or the group was changed.
+Future<void> verifyRetargetGroup(ContactRepository repo, int groupId, Set<int> expected) async {
+  if (groupId <= 0 || expected.isEmpty || expected.length > 10000) {
+    throw StateError('Invalid follow-up audience.');
+  }
+  final found = <int>{};
+  int? pages;
+  for (var page = 1; page <= 501; page++) {
+    final result = await repo.list(page: page, groupId: groupId);
+    pages ??= result.totalPages;
+    if (result.totalPages != pages || pages > 500) {
+      throw StateError('Follow-up group changed. Review audience.');
+    }
+    for (final contact in result.items) {
+      if (!contact.active || !expected.contains(contact.id) || !found.add(contact.id)) {
+        throw StateError('Follow-up group changed. Review audience.');
+      }
+    }
+    if (page >= pages) {
+      if (found.length != expected.length) {
+        throw StateError('Follow-up group membership does not match selection.');
+      }
+      return;
+    }
+  }
+  throw StateError('Follow-up audience exceeds supported size.');
 }
 
 final contactListProvider =
