@@ -63,8 +63,8 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
       setState(() { attempted = true; processed = 0; failures.clear(); });
       // Revalidate selected IDs against the campaign-linked API before writing.
       final verified = <int, int>{};
-      for (var page = 1; mounted; page++) {
-        final data = await campaignRepo.linkedConversations(widget.campaignId, page: page);
+      for (var page = 1; mounted && page <= 100; page++) {
+        final data = await campaignRepo.linkedConversations(widget.campaignId, page: page, size: 100);
         if (!mounted) return;
         for (final raw in (data['items'] as List? ?? const [])) {
           final row = objectMap(raw);

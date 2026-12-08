@@ -144,8 +144,8 @@ class CampaignRepository {
     return result.data!;
   }
 
-  Future<RecipientReport> recipients(int id, {int page = 1, String search = '', int? status, String? funnelStage}) async {
-    final query = Uri(queryParameters: {'pageNumber': '$page', 'pageSize': '20', if (search.trim().isNotEmpty) 'search': search.trim(), if (status != null && funnelStage == null) 'status': '$status', if (funnelStage != null) 'funnelStage': funnelStage}).query;
+  Future<RecipientReport> recipients(int id, {int page = 1, String search = '', int? status, String? funnelStage, int pageSize = 20}) async {
+    final query = Uri(queryParameters: {'pageNumber': '$page', 'pageSize': '$pageSize', if (search.trim().isNotEmpty) 'search': search.trim(), if (status != null && funnelStage == null) 'status': '$status', if (funnelStage != null) 'funnelStage': funnelStage}).query;
     final result = await _api.get<RecipientReport>(
         '$campaignBase/campaigns/$id/recipients?$query',
         RecipientReport.fromJson);
@@ -167,13 +167,16 @@ class CampaignRepository {
     return result.data!;
   }
 
-  Future<Map<String, dynamic>> linkedConversations(int id, {int page = 1}) async {
+  Future<Map<String, dynamic>> linkedConversations(int id, {int page = 1, int size = 20}) async {
     final result = await _api.get<Map<String, dynamic>>(
-      '/api/communication/insights/campaigns/$id/linked-conversations?page=$page&size=20',
+      '/api/communication/insights/campaigns/$id/linked-conversations?page=$page&size=$size',
       objectMap);
     if (result.data == null) throw const FormatException('Linked conversations unavailable');
     return result.data!;
   }
+
+  Future<Map<String, dynamic>> retryAllFailed(int id) =>
+      request('$campaignBase/campaigns/$id/retry-failed', {});
 
   Future<void> action(int id, String suffix,
       {Map<String, dynamic>? body, String method = 'POST'}) async {
@@ -326,3 +329,21 @@ final campaignLinkedConversationsProvider = FutureProvider.autoDispose.family<Ma
 final campaignCostsProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, int>(
   (ref, id) => ref.watch(campaignRepositoryProvider).campaignCosts(id),
 );
+
+ /// The recipient report summary uses the same effective-status predicate as
+ /// the audience list, including blocked recipients without a dispatch log.
+ final campaignAudienceCountsProvider = FutureProvider.autoDispose.family<Map<String, dynamic>, int>(
+   (ref, id) async {
+     final report = await ref.watch(campaignRepositoryProvider).recipients(id, pageSize: 1);
+     final s = report.summary;
+     int requiredCount(String key) {
+       final v = s[key];
+       if (v is! num || v < 0) throw const FormatException('Invalid recipient summary');
+       return v.toInt();
+     }
+     final sent = requiredCount('sent'), delivered = requiredCount('delivered'), read = requiredCount('read');
+     return {'targeted': requiredCount('total'), 'sent': sent + delivered + read,
+       'delivered': delivered + read, 'read': read, 'notRead': delivered,
+       'failed': requiredCount('failed')};
+   },
+ );

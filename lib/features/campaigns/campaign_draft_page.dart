@@ -24,6 +24,21 @@ class CampaignDraftPage extends ConsumerStatefulWidget {
 
 class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   Map<String,dynamic> get initial => widget.seed ?? widget.existing?.raw ?? const {};
+  bool get isRetarget => widget.id == null && widget.seed?.containsKey('retargetContactIds') == true;
+  Set<int> get retargetIds => {
+    for (final value in (initial['retargetContactIds'] as List? ?? const []))
+      if (number(value) > 0) number(value),
+  };
+
+  Future<void> _verifyRetargetAudience() async {
+    if (!isRetarget) return;
+    final expectedGroup = number(initial['contactGroupId']);
+    if (channel != 4 || audience != 3 || optional(group) != expectedGroup ||
+        expectedGroup <= 0 || retargetIds.isEmpty) {
+      throw StateError('Follow-up audience must match the original selection.');
+    }
+    await verifyRetargetGroup(ref.read(contactRepositoryProvider), expectedGroup, retargetIds);
+  }
   late final name = TextEditingController(
     text: initial['campaignName']?.toString() ?? widget.existing?.name ??
         'Campaign - ${DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now())}',
@@ -48,6 +63,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     on FormatException { return null; }
   }
   void changeAudience(int value) => _updateComposer(() {
+    if (isRetarget) return;
     if (audience != value) parameterBindings.clear();
     audience = value; reviewAudience = false; audiencePage = 1; importedConsentConfirmed = false;
     checked = null; checkedSignature = null; error = null;
@@ -245,6 +261,9 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   };
 
   Map<String,dynamic> request() {
+    if (isRetarget && (channel != 4 || audience != 3 || optional(group) != number(initial['contactGroupId']) || retargetIds.isEmpty)) {
+      throw StateError('Follow-up audience must match the original selection.');
+    }
     if (initial['whatsAppFlowId'] != null && number(initial['whatsAppFlowId']) > 0) {
       throw StateError('Use Notiq Web to preserve the existing direct Flow configuration.');
     }
@@ -376,6 +395,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     _updateComposer(() { saving = true; error = null; checked = null; checkedSignature = null; });
     try {
       final value = request();
+      await _verifyRetargetAudience();
+      if (!mounted) return;
       final result = await ref.read(campaignRepositoryProvider).preflight(value);
       if (mounted) _updateComposer(() { checked = result; checkedSignature = jsonEncode(value); });
     } catch (e) { if (mounted) _updateComposer(() => error = '$e'); }
@@ -383,6 +404,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
   }
 
   String _audienceName() {
+    if (isRetarget) return '${retargetIds.length} selected contacts';
     if (audience == 2) return 'All contacts';
     if (audience == 1) return 'Pasted numbers';
     if (audience == 4) return csvName;
@@ -398,12 +420,18 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
   Future<void> save({bool launch = false}) async {
     if (composerBusy) return;
+    if (isRetarget && !launch) {
+      _updateComposer(() => error = 'Follow-up drafts are unavailable because the selected audience snapshot cannot be persisted. Send or schedule from this screen.');
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     _updateComposer(() { saving = true; error = null; });
     try {
       final value = request();
       final signature = jsonEncode(value);
       final repo = ref.read(campaignRepositoryProvider);
+      await _verifyRetargetAudience();
+      if (!mounted) return;
       if (launch) {
         _updateComposer(() { checked = null; checkedSignature = null; });
         final readiness = await repo.preflight(value);
@@ -443,6 +471,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
                 child: Text(scheduledAt == null ? 'Confirm send' : 'Confirm schedule'))]));
         if (accepted != true || !mounted) return;
         if (jsonEncode(request()) != signature) throw StateError('Campaign changed. Review and confirm again.');
+        await _verifyRetargetAudience();
+        if (!mounted) return;
         final latest = await repo.preflight(value);
         if (!mounted) return;
         _updateComposer(() { checked = latest; checkedSignature = signature; });
@@ -457,6 +487,8 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         }
       }
       if (launch && widget.id == null) {
+        await _verifyRetargetAudience();
+        if (!mounted) return;
         await repo.launch(value);
       } else {
         final payload = await draftPayload(value);
@@ -720,6 +752,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
 
 
   String get _compactAudienceLabel {
+    if (isRetarget) return '${retargetIds.length} selected contacts';
     if (audience == 2) return 'All contacts';
     if (audience == 1 || audience == 4) {
       final count = importedAudience?.recipients.length ?? 0;
@@ -957,6 +990,25 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
     final theme = Theme.of(context);
     final groups = (sheetRef ?? ref).watch(campaignGroupsProvider);
     final selectedGroup = groups.valueOrNull?.where((g) => number(g['id']) == optional(group)).firstOrNull;
+    if (isRetarget) {
+      return [
+        Text('${retargetIds.length} selected contacts', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 6),
+        Text('Follow-up audience is locked to the selected contacts. Eligibility and exact active group membership are checked before sending or scheduling.',
+          style: theme.textTheme.bodySmall),
+        if (groups.isLoading) const LinearProgressIndicator(),
+        if (groups.hasError) TextButton(onPressed: busy ? null : () => ref.invalidate(campaignGroupsProvider),
+          child: const Text('Retry audience')),
+        if (selectedGroup != null) ...[
+          const SizedBox(height: 8),
+          Text('${selectedGroup['name'] ?? 'Follow-up group'}'),
+          TextButton.icon(onPressed: busy ? null : () => _updateComposer(() { reviewAudience = !reviewAudience; audiencePage = 1; }),
+            icon: Icon(reviewAudience ? Icons.expand_less : Icons.expand_more),
+            label: Text(reviewAudience ? 'Hide contacts' : 'Review contacts')),
+          if (reviewAudience) _savedAudiencePreview(optional(group), busy, sheetRef: sheetRef),
+        ],
+      ];
+    }
     final imported = importedAudience;
     final savedAudience = audience == 2 || (audience == 3 && selectedGroup != null);
     return [
@@ -1245,7 +1297,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         toolbarHeight: 70,
         titleSpacing: 0,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text('New campaign', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          Text(isRetarget ? 'Follow-up campaign' : 'New campaign', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           SizedBox(height: 32, child: TextField(controller: name, enabled: !busy,
             style: theme.textTheme.bodySmall,
             onChanged: (_) => _updateComposer(() { checked = null; checkedSignature = null; }),
@@ -1257,11 +1309,11 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
         ]),
         actions: [
           PopupMenuButton<String>(enabled: !busy, tooltip: 'Campaign options',
-            onSelected: _composerMenu, itemBuilder: (_) => const [
-              PopupMenuItem(value: 'draft', child: Text('Save draft')),
-              PopupMenuItem(value: 'test', child: Text('Send test message')),
-              PopupMenuItem(value: 'advanced', child: Text('Advanced options')),
-              PopupMenuItem(value: 'eligibility', child: Text('Check eligibility')),
+            onSelected: _composerMenu, itemBuilder: (_) => [
+              if (!isRetarget) const PopupMenuItem(value: 'draft', child: Text('Save draft')),
+              const PopupMenuItem(value: 'test', child: Text('Send test message')),
+              const PopupMenuItem(value: 'advanced', child: Text('Advanced options')),
+              const PopupMenuItem(value: 'eligibility', child: Text('Check eligibility')),
             ]),
         ],
       ),

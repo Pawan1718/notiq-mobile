@@ -42,10 +42,10 @@ class ContactRepository {
     return result.data!;
   }
 
-  Future<ContactPage> list({int page = 1, String search = '', int? groupId, int? tagId, bool includeInactive = false}) async {
+  Future<ContactPage> list({int page = 1, int pageSize = 20, String search = '', int? groupId, int? tagId, bool includeInactive = false}) async {
     final query = Uri(queryParameters: {
       'pageNumber': '$page',
-      'pageSize': '20', 'includeInactive': '$includeInactive', 'sortDescending': 'false',
+      'pageSize': '$pageSize', 'includeInactive': '$includeInactive', 'sortDescending': 'false',
       if (groupId != null) 'groupId': '$groupId',
       if (tagId != null) 'tagId': '$tagId',
       if (search.trim().isNotEmpty) 'search': search.trim(),
@@ -164,10 +164,12 @@ Future<void> verifyRetargetGroup(ContactRepository repo, int groupId, Set<int> e
   }
   final found = <int>{};
   int? pages;
-  for (var page = 1; page <= 501; page++) {
-    final result = await repo.list(page: page, groupId: groupId);
+  const verificationPageSize = 200;
+  const maxPages = 50;
+  for (var page = 1; page <= maxPages; page++) {
+    final result = await repo.list(page: page, pageSize: verificationPageSize, groupId: groupId);
     pages ??= result.totalPages;
-    if (result.totalPages != pages || pages > 500) {
+    if (result.totalPages != pages || pages > maxPages || pages < 0) {
       throw StateError('Follow-up group changed. Review audience.');
     }
     for (final contact in result.items) {

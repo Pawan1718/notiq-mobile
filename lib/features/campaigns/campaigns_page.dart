@@ -10,7 +10,11 @@ import 'campaign_saved_preview.dart';
 import 'campaign_audience_selection.dart';
 import 'campaign_organize_sheet.dart';
 import 'campaign_assign_sheet.dart';
+import 'campaign_retarget_sheet.dart';
+import 'campaign_more_sheet.dart';
 import '../inbox/widgets/channel_badge.dart';
+import '../../core/theme/notiq_theme.dart';
+import '../inbox/widgets/inbox_skeleton.dart';
 
 const _campaignChannels = {4: 'WhatsApp', 3: 'SMS', 2: 'Email'};
 
@@ -372,6 +376,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
   late final TabController _tabs = TabController(length: 2, vsync: this);
   CampaignInsightFilter _audienceFilter = CampaignInsightFilter.all;
   int _audienceReset = 0;
+  int _refreshVersion = 0;
 
   @override
   void dispose() {
@@ -388,6 +393,8 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
   }
 
   void _invalidateInsights() {
+    setState(() => _refreshVersion++);
+    ref.invalidate(campaignAudienceCountsProvider(widget.id));
     ref.invalidate(campaignFunnelProvider(widget.id));
     ref.invalidate(campaignCostsProvider(widget.id));
     ref.invalidate(campaignInsightRecipientsProvider);
@@ -436,6 +443,61 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
     }
   }
 
+  Future<void> _retryAllFailed() async {
+    if (busy) return;
+    final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Retry all eligible failed recipients?'),
+      content: const Text('This applies to the entire campaign, not only selected recipients. The server checks retry eligibility and consent.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm retry')),
+      ],
+    ));
+    if (accepted != true || !mounted || busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      final repository = ref.read(campaignRepositoryProvider);
+      final latest = await repository.detail(widget.id);
+      if (!mounted) return;
+      if (!latest.canRetry) throw StateError('Campaign is no longer eligible for retry.');
+      final result = await repository.retryAllFailed(widget.id);
+      if (!mounted) return;
+      if (number(result['campaignId']) != widget.id) throw StateError('Retry result not confirmed.');
+      ref.invalidate(campaignDetailProvider(widget.id));
+      ref.invalidate(filteredRecipientsProvider);
+      _invalidateInsights();
+      ref.invalidate(filteredCampaignsProvider);
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Retry result'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final entry in const [
+            ('Failed recipients found', 'failedRecipientsFound'),
+            ('Queued for retry', 'queuedForRetry'),
+            ('Automatic retry pending', 'automaticRetryPending'),
+            ('Consent blocked', 'consentBlocked'),
+            ('Contact blocked', 'contactBlocked'),
+            ('Skipped', 'skipped'),
+          ])
+            Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text('${entry.$1}: ${result[entry.$2] ?? '—'}')),
+          const SizedBox(height: 8),
+          const Text('Queued does not mean delivered.'),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done'))],
+      ));
+    } catch (_) {
+      if (mounted) {
+        _invalidateInsights();
+        ref.invalidate(campaignDetailProvider(widget.id));
+        ref.invalidate(filteredCampaignsProvider);
+        setState(() => error = 'Retry not confirmed. Refresh the campaign before trying again.');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> duplicate() async {
     if (busy) return;
     setState(() { busy = true; error = null; });
@@ -470,6 +532,8 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
 
   Future<void> _refresh() async {
     if (busy) return;
+    setState(() => _refreshVersion++);
+    ref.invalidate(campaignAudienceCountsProvider(widget.id));
     ref.invalidate(filteredRecipientsProvider);
     ref.invalidate(campaignInsightRecipientsProvider);
     ref.invalidate(campaignLinkedConversationsProvider);
@@ -523,7 +587,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
         await duplicate();
         return;
       case _CampaignDetailAction.retry:
-        await runAction('Retry failed recipients', 'retry-failed');
+        await _retryAllFailed();
         return;
       case _CampaignDetailAction.reschedule:
         await reschedule();
@@ -551,9 +615,12 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
     final result = ref.watch(campaignDetailProvider(widget.id));
     final item = result.asData?.value;
     final funnel = item == null ? null : ref.watch(campaignFunnelProvider(widget.id));
+    final counts = item == null ? null : ref.watch(campaignAudienceCountsProvider(widget.id));
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final compactHeight = MediaQuery.sizeOf(context).height < 420;
     return Scaffold(
         appBar: AppBar(
-          title: const Text('Campaign details'),
+          title: const Text('Campaign details', maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
             if (item != null)
               PopupMenuButton<_CampaignDetailAction>(
@@ -570,7 +637,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
                   if (item.canDuplicate)
                     _menuItem(_CampaignDetailAction.duplicate, Icons.copy_outlined, 'Duplicate'),
                   if (item.canRetry)
-                    _menuItem(_CampaignDetailAction.retry, Icons.refresh, 'Retry failed'),
+                    _menuItem(_CampaignDetailAction.retry, Icons.refresh, 'Retry all failed'),
                   if (item.canReschedule)
                     _menuItem(_CampaignDetailAction.reschedule, Icons.schedule, 'Reschedule'),
                   if (item.canCancel)
@@ -584,7 +651,7 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
         body: SafeArea(
           top: false,
           child: result.when(
-            loading: () => const NotiqPageState.loading(),
+            loading: () => const _CampaignDetailsSkeleton(),
             error: (e, _) => Center(
               child: TextButton(
                 onPressed: _refresh,
@@ -594,7 +661,8 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
             data: (item) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _CampaignDetailHeader(item: item, failedCount: funnel?.asData?.value['failed']),
+                if (!keyboardOpen && !compactHeight)
+                  _CampaignDetailHeader(item: item, failedCount: counts?.asData?.value['failed']),
                 TabBar(controller: _tabs, tabs: const [
                   Tab(text: 'Overview'),
                   Tab(text: 'Audience'),
@@ -615,10 +683,11 @@ class _CampaignDetailPageState extends ConsumerState<CampaignDetailPage> with Si
                     ]),
                   ),
                 Expanded(child: TabBarView(controller: _tabs, children: [
-                  _CampaignOverview(item: item, funnel: funnel, onRefresh: _refresh,
+                  _CampaignOverview(item: item, funnel: funnel, counts: counts, onRefresh: _refresh,
                     onOpenAudience: _openAudience),
                   _CampaignRecipientsBody(id: widget.id, initialFilter: _audienceFilter,
-                    resetVersion: _audienceReset),
+                    resetVersion: _audienceReset, refreshVersion: _refreshVersion, actionsEnabled: !busy && !result.isLoading,
+                    onRetryAll: item.canRetry ? _retryAllFailed : null),
                 ])),
               ],
             ),
@@ -707,21 +776,21 @@ class _CampaignDetailHeader extends StatelessWidget {
 
 /// The funnel is the same reconciled source used by Web Insights.
 class _CampaignOverview extends ConsumerWidget {
-  const _CampaignOverview({required this.item, required this.funnel,
+  const _CampaignOverview({required this.item, required this.funnel, required this.counts,
     required this.onRefresh, required this.onOpenAudience});
   final CampaignDetail item;
-  final AsyncValue<Map<String, dynamic>>? funnel;
+  final AsyncValue<Map<String, dynamic>>? funnel, counts;
   final Future<void> Function() onRefresh;
   final ValueChanged<CampaignInsightFilter> onOpenAudience;
 
   Map<String, dynamic>? get live => funnel?.asData?.value;
   Object? _count(String key, [String? fallback]) =>
-      live?[key] ?? (fallback == null ? null : item.raw[fallback]);
+      (key == 'verifiedReplies' || key == 'notConfirmed' ? live?[key] : counts?.asData?.value[key]);
 
   Widget _metric(BuildContext context, String label, Object? value,
       CampaignInsightFilter filter, IconData icon, {bool failure = false}) {
     final theme = Theme.of(context);
-    final enabled = value != null && (live != null || filter == CampaignInsightFilter.all);
+    final enabled = value != null;
     final color = failure && number(value) > 0
         ? theme.colorScheme.error : theme.colorScheme.onSurface;
     return Expanded(child: Material(
@@ -761,14 +830,14 @@ class _CampaignOverview extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: [
           Text('Performance', style: theme.textTheme.titleMedium),
-          if (funnel?.isLoading == true) ...[
+          if (funnel?.isLoading == true || counts?.isLoading == true) ...[
             const SizedBox(height: 8),
             const LinearProgressIndicator(minHeight: 2),
             Text('Syncing insights…', style: small),
           ],
-          if (funnel?.hasError == true)
+          if (funnel?.hasError == true || counts?.hasError == true)
             Row(children: [
-              Expanded(child: Text('Live insights unavailable. Showing campaign snapshot.', style: small)),
+              Expanded(child: Text('Some counts are unavailable. Refresh to retry.', style: small)),
               TextButton(onPressed: onRefresh, child: const Text('Retry')),
             ]),
           const SizedBox(height: 10),
@@ -796,7 +865,7 @@ class _CampaignOverview extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 8),
             child: Text(pending == null ? 'Delivery confirmation: —' :
-              '${number(pending)} awaiting delivery confirmation', style: small),
+              '${number(pending)} without delivery confirmation after the recovery window', style: small),
           ),
           if (number(item.raw['queuedCount']) > 0)
             Text('${number(item.raw['queuedCount'])} queued', style: small),
@@ -893,7 +962,10 @@ class _CampaignRecipientsPageState extends ConsumerState<CampaignRecipientsPage>
 
 class _CampaignRecipientsBody extends ConsumerStatefulWidget {
   const _CampaignRecipientsBody({required this.id,
-    this.initialFilter = CampaignInsightFilter.all, this.resetVersion = 0});
+    this.initialFilter = CampaignInsightFilter.all, this.resetVersion = 0, this.refreshVersion = 0, this.actionsEnabled = true, this.onRetryAll});
+  final VoidCallback? onRetryAll;
+  final int refreshVersion;
+  final bool actionsEnabled;
   final int id;
   final CampaignInsightFilter initialFilter;
   final int resetVersion;
@@ -916,6 +988,9 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
   @override
   void didUpdateWidget(covariant _CampaignRecipientsBody oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshVersion != widget.refreshVersion || !widget.actionsEnabled) {
+      _selection.clear();
+    }
     if (oldWidget.resetVersion != widget.resetVersion || oldWidget.id != widget.id) {
       _debounce?.cancel();
       _selection.clear();
@@ -1047,7 +1122,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
                     Expanded(child: Text('${_selection.count} selected',
                       style: theme.textTheme.titleSmall)),
                     TextButton(
-                      onPressed: items.any((item) => CampaignAudienceSelection.keyOf(item, replied: replies) != null)
+                      onPressed: widget.actionsEnabled && items.any((item) => CampaignAudienceSelection.keyOf(item, replied: replies) != null)
                           ? () => setState(() => _selection.togglePage(items, replied: replies)) : null,
                       child: Text(_selection.allOnPage(items, replied: replies)
                           ? 'Deselect page' : 'Select all on page'),
@@ -1069,7 +1144,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
             item: item, replied: replies,
             selecting: !_selection.isEmpty,
             selected: _selection.contains(item, replied: replies),
-            onToggle: valid && _search.text.trim() == query
+            onToggle: widget.actionsEnabled && valid && _search.text.trim() == query
                 ? () => setState(() => _selection.toggle(item, replied: replies)) : null,
           );
         },
@@ -1082,11 +1157,16 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
     super.build(context);
     final theme = Theme.of(context);
     final replies = filter == CampaignInsightFilter.replies;
+    final campaign = ref.watch(campaignDetailProvider(widget.id)).asData?.value;
     final filters = (id: widget.id, page: page, search: query, filter: filter, status: status);
     final linked = (id: widget.id, page: page);
-    final funnel = ref.watch(campaignFunnelProvider(widget.id)).asData?.value;
+    final insights = ref.watch(campaignFunnelProvider(widget.id)).asData?.value;
+    final counts = ref.watch(campaignAudienceCountsProvider(widget.id)).asData?.value;
+    final funnel = <String, dynamic>{...?counts, 'verifiedReplies': insights?['verifiedReplies']};
     final report = replies ? null : ref.watch(campaignInsightRecipientsProvider(filters));
     final conversations = replies ? ref.watch(campaignLinkedConversationsProvider(linked)) : null;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final chipHeight = 48.0 + (MediaQuery.textScalerOf(context).scale(14) - 14).clamp(0.0, 32.0).toDouble();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
@@ -1117,7 +1197,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
           ),
         ]),
       ),
-      SizedBox(height: 48, child: ListView.separated(
+      if (!keyboardOpen) SizedBox(height: chipHeight, child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         scrollDirection: Axis.horizontal,
         itemCount: CampaignInsightFilter.values.length,
@@ -1133,19 +1213,19 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
           ));
         },
       )),
-      if (status != null)
+      if (status != null && !keyboardOpen)
         Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text('Exact status: ${_statuses[status]}', style: theme.textTheme.bodySmall)),
       if (replies)
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           child: Text('Only campaign-linked replies. Search is not supported for this list.',
             style: theme.textTheme.bodySmall)),
-      if (filter == CampaignInsightFilter.unread)
+      if (filter == CampaignInsightFilter.unread && !keyboardOpen)
         Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           child: Text('Delivered without a read receipt.', style: theme.textTheme.bodySmall)),
       Expanded(child: replies
         ? conversations!.when(
-            loading: () => const NotiqPageState.loading(),
+            loading: () => const InboxListSkeleton(),
             error: (_, __) => NotiqPageState.error(
               title: 'Could not load replies',
               onRetry: () => ref.invalidate(campaignLinkedConversationsProvider(linked))),
@@ -1154,6 +1234,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
               total: data['totalCount'] == null ? null : number(data['totalCount']),
               totalPages: number(data['totalPages']), replies: true,
               refresh: () async {
+                ref.invalidate(campaignAudienceCountsProvider(widget.id));
                 ref.invalidate(campaignFunnelProvider(widget.id));
                 try { await ref.refresh(campaignLinkedConversationsProvider(linked).future); }
                 catch (_) {}
@@ -1161,7 +1242,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
             ),
           )
         : report!.when(
-            loading: () => const NotiqPageState.loading(),
+            loading: () => const InboxListSkeleton(),
             error: (_, __) => NotiqPageState.error(
               title: 'Could not load recipients',
               onRetry: () => ref.invalidate(campaignInsightRecipientsProvider(filters))),
@@ -1169,6 +1250,7 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
               items: data.recipients, total: data.totalCount,
               totalPages: data.totalPages, replies: false,
               refresh: () async {
+                ref.invalidate(campaignAudienceCountsProvider(widget.id));
                 ref.invalidate(campaignFunnelProvider(widget.id));
                 try { await ref.refresh(campaignInsightRecipientsProvider(filters).future); }
                 catch (_) {}
@@ -1176,8 +1258,22 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
             ),
           ),
       ),
-      if (!_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
+      if (widget.actionsEnabled && !keyboardOpen && !_selection.isEmpty && (replies ? conversations?.asData != null : report?.asData != null))
         _AudienceActionBar(
+          onMore: campaign == null ? null : () async {
+            await showCampaignMoreSheet(context, campaign: campaign,
+              selection: _selection.items, replies: replies, onRetryAll: widget.onRetryAll);
+            if (mounted) setState(_selection.clear);
+          },
+          onRetarget: campaign == null || campaign.isDraft ||
+              campaignChannelNumber(campaign.raw['channel']) != 4 ||
+              _selection.contactIds.isEmpty || _selection.contactIds.length > 10000
+              ? null : () async {
+            await showCampaignRetargetSheet(context, campaignId: widget.id,
+              contactIds: _selection.contactIds,
+              unlinkedCount: _selection.items.where((item) => number(item['contactId']) <= 0).length);
+            if (mounted) ref.invalidate(filteredCampaignsProvider);
+          },
           onOrganize: _selection.contactIds.isEmpty ? null : () async {
             await showCampaignOrganizeSheet(context, _selection.contactIds,
               _selection.items.where((item) => number(item['contactId']) <= 0).length);
@@ -1199,8 +1295,8 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
 }
 
 class _AudienceActionBar extends StatelessWidget {
-  const _AudienceActionBar({this.onOrganize, this.onAssign});
-  final VoidCallback? onOrganize, onAssign;
+  const _AudienceActionBar({this.onRetarget, this.onOrganize, this.onAssign, this.onMore});
+  final VoidCallback? onRetarget, onOrganize, onAssign, onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -1213,26 +1309,27 @@ class _AudienceActionBar extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(children: [
             for (final action in [
-              (Icons.campaign_outlined, 'Retarget', null as VoidCallback?),
+              (Icons.campaign_outlined, 'Retarget', onRetarget),
               (Icons.folder_outlined, 'Organize', onOrganize),
               (Icons.person_add_alt_1_outlined, 'Assign', onAssign),
-              (Icons.more_horiz, 'More', null as VoidCallback?),
+              (Icons.more_horiz, 'More', onMore),
             ])
               Expanded(child: Tooltip(
                 message: action.$3 != null ? action.$2 : switch (action.$2) {
+                  'Retarget' => 'Select 1–10,000 linked WhatsApp campaign contacts',
                   'Organize' => 'Select a linked contact',
                   'Assign' => 'Select a verified replying conversation',
                   _ => '${action.$2} is not available yet',
                 },
                 child: InkWell(
                   onTap: action.$3,
-                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       Icon(action.$1, color: action.$3 == null ? theme.disabledColor : theme.colorScheme.primary, size: 22),
                       const SizedBox(height: 4),
-                      Text(action.$2, style: theme.textTheme.labelSmall?.copyWith(
+                      Text(action.$2, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: theme.textTheme.labelSmall?.copyWith(
                         color: action.$3 == null ? theme.disabledColor : theme.colorScheme.primary)),
-                    ])),
+                    ]))),
                 ),
               )),
           ]),
@@ -1250,6 +1347,22 @@ class _AudienceRecipientRow extends StatelessWidget {
   final VoidCallback? onToggle;
 
   String _clean(Object? value) => value?.toString().trim() ?? '';
+
+  void _showDetails(BuildContext context, String title, String label, String address, String failure, String? time) {
+    showModalBottomSheet<void>(context: context, useSafeArea: true, isScrollControlled: true,
+      builder: (ctx) => SafeArea(top: false, child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(title, style: Theme.of(ctx).textTheme.titleLarge),
+          if (address.isNotEmpty) SelectableText(address),
+          const SizedBox(height: 12), Text(label),
+          if (time != null) Text(time),
+          if (failure.isNotEmpty) ...[const SizedBox(height: 8), SelectableText(failure)],
+          if (replied) const Text('Verified campaign-linked conversation'),
+          const SizedBox(height: 12),
+          Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done'))),
+        ]),
+      )));
+  }
 
   int get _status => switch (_clean(item['status']).toLowerCase()) {
     'draft' => 1, 'queued' => 2, 'scheduled' => 3, 'sent' => 4,
@@ -1280,17 +1393,27 @@ class _AudienceRecipientRow extends StatelessWidget {
       _ => ('Unknown', Icons.help_outline),
     };
     final statusColor = !replied && code == 6 ? colors.error
-        : replied || code == 8 ? colors.primary : colors.onSurfaceVariant;
+        : code == 8 ? NotiqTheme.readReceipt(colors) : replied ? colors.primary : colors.onSurfaceVariant;
     final providerError = _clean(item['providerErrorMessage']);
     final localError = _clean(item['errorMessage']);
     final failure = providerError.isNotEmpty ? providerError : localError;
-    final subtitle = replied ? 'Campaign-linked conversation'
-        : code == 6 && failure.isNotEmpty ? failure : address;
+    final subtitle = replied ? 'Campaign-linked conversation' : address;
+    final rawTime = switch (code) {
+      8 => item['readAtUtc'],
+      5 => item['deliveredAtUtc'],
+      4 => item['sentAtUtc'],
+      3 => item['scheduledAtUtc'],
+      6 || 7 => item['updatedAt'],
+      _ => null,
+    };
+    final date = replied ? null : DateTime.tryParse(_clean(rawTime))?.toLocal();
+    final time = date == null ? null :
+      '${MaterialLocalizations.of(context).formatShortDate(date)} · ${TimeOfDay.fromDateTime(date).format(context)}';
     return Material(
       color: selected ? colors.primaryContainer.withValues(alpha: .35) : Colors.transparent,
       child: InkWell(
         onLongPress: onToggle,
-        onTap: selecting ? onToggle : null,
+        onTap: selecting ? onToggle : () => _showDetails(context, title, label, address, failure, time),
         child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
@@ -1306,7 +1429,12 @@ class _AudienceRecipientRow extends StatelessWidget {
           if (subtitle.isNotEmpty)
             Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: !replied && code == 6 ? colors.error : colors.onSurfaceVariant)),
+                color: colors.onSurfaceVariant)),
+          if (!replied && code == 6 && failure.isNotEmpty)
+            Text(failure, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.error)),
+          if (time != null)
+            Text(time, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall),
         ])),
         const SizedBox(width: 8),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -1319,4 +1447,46 @@ class _AudienceRecipientRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CampaignDetailsSkeleton extends StatelessWidget {
+  const _CampaignDetailsSkeleton();
+
+  Widget _bone(BuildContext context, double width, double height) => Container(
+    width: width, height: height,
+    decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(6)),
+  );
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Loading campaign details', liveRegion: true,
+    child: ExcludeSemantics(child: ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(children: [
+          _bone(context, 36, 36),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _bone(context, double.infinity, 16),
+            const SizedBox(height: 8), _bone(context, 100, 12),
+          ])),
+        ]),
+        const SizedBox(height: 20), _bone(context, double.infinity, 40),
+        const SizedBox(height: 20),
+        for (var i = 0; i < 2; i++) ...[
+          _bone(context, 110, 16),
+          const SizedBox(height: 12),
+          Row(children: [
+            for (var j = 0; j < 3; j++)
+              Expanded(child: Padding(padding: const EdgeInsets.only(right: 10),
+                child: _bone(context, double.infinity, 52))),
+          ]),
+          const SizedBox(height: 20),
+        ],
+        _bone(context, double.infinity, 140),
+      ],
+    )),
+  );
 }
