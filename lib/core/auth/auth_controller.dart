@@ -47,6 +47,7 @@ class AuthController extends AsyncNotifier<bool> {
   bool _busy = false;
   int _generation = 0;
   Future<bool>? _refreshing;
+  bool _refreshDenied = false;
 
   @override
   Future<bool> build() async {
@@ -58,6 +59,10 @@ class AuthController extends AsyncNotifier<bool> {
         final restored = await ref.read(sessionStoreProvider).readSession();
         if (restored != null) _arm(restored);
         return true;
+      }
+      if (_refreshDenied) {
+        try { await ref.read(sessionStoreProvider).clear(); } catch (_) {}
+        return false;
       }
       // If the network is unavailable, retain a refreshable account rather
       // than interpreting an offline failure as an invalid credential.
@@ -91,7 +96,7 @@ class AuthController extends AsyncNotifier<bool> {
     if (generation != _generation || _busy || state.valueOrNull != true) return;
     if (session == null) {
       final refreshed = await refreshSession();
-      if (!refreshed) {
+      if (!refreshed && !_refreshDenied) {
         // Offline: preserve session for a later retry.
         _expiry?.cancel();
         _expiry = Timer(const Duration(minutes: 1), () { unawaited(checkSession()); });
@@ -115,6 +120,7 @@ class AuthController extends AsyncNotifier<bool> {
         refreshToken: session.refreshToken);
       if (generation != _generation) return;
       ref.read(sessionEndReasonProvider.notifier).state = null;
+      _refreshDenied = false;
       _arm(session);
       ref.read(sessionEpochProvider.notifier).state++;
       state = const AsyncData(true);
@@ -153,12 +159,15 @@ class AuthController extends AsyncNotifier<bool> {
         email: session.email, userId: session.userId,
         role: session.role, refreshToken: session.refreshToken,
       );
+      _refreshDenied = false;
       _arm(session);
       return true;
     } on ApiFailure catch (error) {
       if (error.statusCode == 401 && generation == _generation) {
-        // A definitive server denial ends this session; network failures do not.
-        await sessionExpired(SessionEndReason.unauthorized);
+        _refreshDenied = true;
+        if (state.valueOrNull == true) {
+          await sessionExpired(SessionEndReason.unauthorized);
+        }
       }
       return false;
     } catch (_) { return false; }
