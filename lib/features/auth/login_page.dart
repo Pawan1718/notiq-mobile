@@ -78,7 +78,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final auth = ref.watch(authProvider);
     final theme = Theme.of(context);
     final viewportHeight = MediaQuery.sizeOf(context).height;
-    final headingGap = (viewportHeight * 0.10).clamp(44.0, 88.0);
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final headingGap = keyboardOpen
+        ? 20.0
+        : (viewportHeight * 0.08).clamp(32.0, 64.0);
     final outline = theme.colorScheme.outlineVariant;
     final compactTheme = theme.copyWith(
       inputDecorationTheme: theme.inputDecorationTheme.copyWith(
@@ -131,7 +134,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             ),
           ),
           SafeArea(
-            child: Center(
+            child: Align(
+              alignment: Alignment(0, keyboardOpen ? -0.9 : -0.45),
           child: SingleChildScrollView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.symmetric(
