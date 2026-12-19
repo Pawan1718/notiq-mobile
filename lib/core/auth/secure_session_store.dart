@@ -34,14 +34,14 @@ class SecureSessionStore {
     for (final key in _legacyKeys) { await _storage.delete(key:key); }
   }
 
-  Future<LoginSession?> _read({bool allowExpired = false}) async {
+  Future<LoginSession?> _read() async {
     if (_blocked) return null;
     final raw = await _storage.read(key:_key);
     if (raw == null) return null;
     final data = jsonDecode(raw);
     if (data is! Map<String,dynamic>) throw const FormatException('Invalid session');
     final expires = DateTime.tryParse('${data['expiresAtUtc'] ?? ''}');
-    if (allowExpired && expires != null && !expires.isAfter(DateTime.now().toUtc())) {
+    if (expires == null || !expires.isAfter(DateTime.now().toUtc())) {
       return null;
     }
     return LoginSession.fromJson(data);
