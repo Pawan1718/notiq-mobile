@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import '../../core/auth/auth_controller.dart';
-import '../../core/theme/notiq_brand.dart';
 import '../../core/widgets/notiq_button.dart';
 import 'password_recovery_page.dart';
 
@@ -78,7 +78,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final auth = ref.watch(authProvider);
     final theme = Theme.of(context);
     final viewportHeight = MediaQuery.sizeOf(context).height;
-    final headingGap = (viewportHeight * 0.085).clamp(36.0, 72.0);
+    final headingGap = (viewportHeight * 0.10).clamp(44.0, 88.0);
     final outline = theme.colorScheme.outlineVariant;
     final compactTheme = theme.copyWith(
       inputDecorationTheme: theme.inputDecorationTheme.copyWith(
@@ -115,8 +115,23 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     );
 
     return Scaffold(
-      body: SafeArea(
-        child: Center(
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: theme.brightness == Brightness.dark ? 0.28 : 0.20,
+                child: SvgPicture.asset(
+                  'assets/branding/login-abstract.svg',
+                  fit: BoxFit.cover,
+                  alignment: Alignment.center,
+                  excludeFromSemantics: true,
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Center(
           child: SingleChildScrollView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.symmetric(
@@ -146,24 +161,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Center(child: NotiqBrand(compact: true)),
-                        const SizedBox(height: 14),
                         Text(
-                          'Login',
+                          'Login with Notiq',
                           textAlign: TextAlign.center,
                           style: theme.textTheme.headlineMedium?.copyWith(
-                            fontSize: 26,
+                            fontSize: 25,
                             fontWeight: FontWeight.w700,
-                            letterSpacing: -0.7,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        SizedBox(
-                          height: 18,
-                          child: CustomPaint(
-                            painter: _SubtleWavePainter(
-                              color: theme.colorScheme.primary.withValues(alpha: 0.22),
-                            ),
+                            letterSpacing: -0.75,
                           ),
                         ),
                         SizedBox(height: headingGap),
@@ -287,40 +291,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             ),
           ),
         ),
+        ],
       ),
     );
   }
-}
-
-/// A restrained, static separator; never distracts from the login fields.
-class _SubtleWavePainter extends CustomPainter {
-  const _SubtleWavePainter({required this.color});
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 1
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    final center = size.height / 2;
-    final path = Path()
-      ..moveTo(0, center)
-      ..cubicTo(
-        size.width * 0.25, center - 8,
-        size.width * 0.38, center - 8,
-        size.width * 0.5, center,
-      )
-      ..cubicTo(
-        size.width * 0.62, center + 8,
-        size.width * 0.75, center + 8,
-        size.width, center,
-      );
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _SubtleWavePainter oldDelegate) =>
-      oldDelegate.color != color;
 }
