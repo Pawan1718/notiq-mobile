@@ -64,17 +64,13 @@ class AuthController extends AsyncNotifier<bool> {
         try { await ref.read(sessionStoreProvider).clear(); } catch (_) {}
         return false;
       }
-      // If the network is unavailable, retain a refreshable account rather
-      // than interpreting an offline failure as an invalid credential.
+      // An expired access token must not unlock workspace data while offline.
+      // Keep the refresh credential so recovery can resume when online.
       try {
-        if (await ref.read(sessionStoreProvider).readRefreshToken() != null) {
-          _expiry = Timer(const Duration(minutes: 1), () { unawaited(checkSession()); });
-          return true;
+        if (await ref.read(sessionStoreProvider).readRefreshToken() == null) {
+          await ref.read(sessionStoreProvider).clear();
         }
-        await ref.read(sessionStoreProvider).clear();
-      } catch (_) {
-        return false;
-      }
+      } catch (_) {}
       return false;
     }
     _arm(session);
@@ -87,6 +83,19 @@ class AuthController extends AsyncNotifier<bool> {
     _expiry = Timer(remaining.isNegative ? Duration.zero : remaining, () {
       unawaited(checkSession());
     });
+  }
+
+  Future<void> recoverSession() async {
+    if (_busy) return;
+    if (state.valueOrNull == true) {
+      await checkSession();
+      return;
+    }
+    if (await refreshSession()) {
+      ref.read(sessionEndReasonProvider.notifier).state = null;
+      ref.read(sessionEpochProvider.notifier).state++;
+      state = const AsyncData(true);
+    }
   }
 
   Future<void> checkSession() async {
