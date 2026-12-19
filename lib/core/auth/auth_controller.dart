@@ -26,6 +26,10 @@ final apiClientProvider = Provider<ApiClient>((ref) {
   return client;
 });
 final authProvider = AsyncNotifierProvider<AuthController,bool>(AuthController.new);
+final savedAccountProvider = FutureProvider<Map<String, dynamic>?>((ref) {
+  ref.watch(sessionEpochProvider);
+  return ref.read(sessionStoreProvider).readSavedAccount();
+});
 final accountProfileProvider = FutureProvider.autoDispose<LoginSession?>((ref) {
   ref.watch(sessionEpochProvider);
   return ref.read(sessionStoreProvider).readSession();
@@ -41,6 +45,7 @@ class AuthController extends AsyncNotifier<bool> {
     ref.onDispose(() { _expiry?.cancel(); _generation++; });
     final session = await ref.read(sessionStoreProvider).readSession();
     if (session == null) {
+      // Clear invalid credentials only; retain the remembered account identity.
       try { await ref.read(sessionStoreProvider).clear(); } catch (_) {}
       return false;
     }
