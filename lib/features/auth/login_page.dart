@@ -17,6 +17,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _obscure = true;
+  bool _prefilled = false;
 
   @override
   void dispose() {
@@ -27,6 +28,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    final saved = ref.watch(savedAccountProvider).valueOrNull;
+    if (!_prefilled && saved != null) {
+      _prefilled = true;
+      final email = saved['email']?.toString() ?? '';
+      if (_email.text.isEmpty && email.isNotEmpty) {
+        _email.text = email;
+      }
+    }
     final auth = ref.watch(authProvider);
     final reason = ref.watch(sessionEndReasonProvider);
     final sessionMessage = switch(reason) {
