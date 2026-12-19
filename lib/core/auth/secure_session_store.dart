@@ -7,6 +7,7 @@ class SecureSessionStore {
   SecureSessionStore(this._storage);
   final FlutterSecureStorage _storage;
   static const _key = 'notiq.tenant.session.v2';
+  static const _refreshKey = 'notiq.tenant.refresh.v1';
   static const _accountKey = 'notiq.saved.account.v1';
   static const _accountsKey = 'notiq.saved.accounts.v1';
   static const _legacyKeys = ['notiq.access_token','notiq.expires_at_utc','notiq.tenant_id'];
@@ -20,12 +21,19 @@ class SecureSessionStore {
   }
 
   Future<void> save({required String token, required DateTime expiresAt,
-      required int tenantId, String name = '', String email = '', int? userId, Object? role}) =>
+      required int tenantId, String name = '', String email = '', int? userId, Object? role,
+      String? refreshToken}) =>
     _serial(() async {
       final session = LoginSession.fromJson({'accessToken':token,'expiresAtUtc':expiresAt.toUtc().toIso8601String(),
         'tenantId':tenantId,'name':name,'email':email,'userId':userId,'role':role});
       _blocked = true;
       try {
+        // Refresh credentials must be written before publishing their access token.
+        if (refreshToken != null && refreshToken.isNotEmpty) {
+          await _storage.write(key:_refreshKey, value:refreshToken);
+        } else {
+          await _storage.delete(key:_refreshKey);
+        }
         await _storage.write(key:_key,value:jsonEncode(session.toJson()));
       } finally {
         _blocked = false;
@@ -125,6 +133,16 @@ class SecureSessionStore {
     await _storage.delete(key: _accountsKey);
   });
 
+  Future<String?> readRefreshToken() => _serial(() =>
+      _storage.read(key: _refreshKey));
+
+  Future<bool> clearIfRefreshToken(String refreshToken) => _serial(() async {
+    final current = await _storage.read(key: _refreshKey);
+    if (current == null || current != refreshToken) return false;
+    await _clear();
+    return true;
+  });
+
   Future<String?> readValidToken() async => (await readSession())?.accessToken;
 
   Future<bool> clearIfToken(String token) => _serial(() async {
@@ -143,6 +161,7 @@ class SecureSessionStore {
     _blocked = true;
     try {
       await _storage.delete(key:_key);
+      await _storage.delete(key:_refreshKey);
       await _deleteLegacy();
     } finally {
       _blocked = false;
