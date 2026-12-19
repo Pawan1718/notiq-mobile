@@ -3,11 +3,11 @@ package com.notiq.notiq_mobile
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var chatSoundChannel: MethodChannel? = null
     private var soundPool: SoundPool? = null
     private val loadedSounds = mutableSetOf<Int>()

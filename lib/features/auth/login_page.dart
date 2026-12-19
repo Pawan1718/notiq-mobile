@@ -17,6 +17,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _obscure = true;
+  bool _prefilled = false;
+  bool _showAccounts = false;
 
   @override
   void dispose() {
@@ -27,6 +29,15 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    final saved = ref.watch(savedAccountProvider).valueOrNull;
+    if (!_prefilled && saved != null) {
+      _prefilled = true;
+      final email = saved['email']?.toString() ?? '';
+      if (_email.text.isEmpty && email.isNotEmpty) {
+        _email.text = email;
+      }
+    }
+    final accounts = ref.watch(savedAccountsProvider).valueOrNull ?? <Map<String, dynamic>>[];
     final auth = ref.watch(authProvider);
     final reason = ref.watch(sessionEndReasonProvider);
     final sessionMessage = switch(reason) {
@@ -42,20 +53,69 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       padding: const EdgeInsets.all(24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
-        child: Form(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: 1),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero : const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          builder: (context, progress, child) => Opacity(
+            opacity: progress,
+            child: Transform.translate(
+              offset: Offset(0, (1 - progress) * 10),
+              child: child,
+            ),
+          ),
+          child: Form(
             key: _form,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Center(child: NotiqBrand()),
                 const SizedBox(height: 16),
-                Text('Welcome to Notiq',
+                Text('Welcome back',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineMedium),
                 const SizedBox(height: 8),
-                const Text('Sign in to your workspace',
+                const Text('Sign in to Notiq',
                     textAlign: TextAlign.center),
                 const SizedBox(height: 32),
+                if (accounts.isNotEmpty) ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.account_circle_outlined),
+                      label: Text(_showAccounts ? 'Hide accounts' : 'Saved accounts'),
+                      onPressed: () => setState(() => _showAccounts = !_showAccounts),
+                    ),
+                  ),
+                  AnimatedSize(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero : const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    child: _showAccounts ? Column(
+                      children: accounts.map((account) {
+                        final email = account['email']?.toString() ?? '';
+                        return ListTile(
+                          dense: true,
+                          title: Text(account['name']?.toString() ?? email),
+                          subtitle: Text(email),
+                          leading: const Icon(Icons.person_outline),
+                          onTap: () {
+                            _email.text = email;
+                            _password.clear();
+                            setState(() => _showAccounts = false);
+                          },
+                          trailing: IconButton(
+                            tooltip: 'Forget account',
+                            icon: const Icon(Icons.close, size: 20),
+                            onPressed: () => ref.read(authProvider.notifier)
+                                .forgetSavedAccount(email),
+                          ),
+                        );
+                      }).toList(),
+                    ) : const SizedBox.shrink(),
+                  ),
+                ],
                 if (sessionMessage != null && !auth.hasError) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(sessionMessage)),
                 NotiqTextField(
                     controller: _email,
@@ -102,9 +162,19 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 .login(_email.text, _password.text);
                           },
                     ),
-                TextButton(onPressed: auth.isLoading ? null : () => Navigator.push<void>(context, MaterialPageRoute(builder: (_) => PasswordRecoveryPage(initialEmail: _email.text))), child: const Text('Forgot password or need to set one?')),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: auth.isLoading ? null : () =>
+                        Navigator.push<void>(context,
+                            MaterialPageRoute(builder: (_) =>
+                                PasswordRecoveryPage(initialEmail: _email.text))),
+                    child: const Text('Forgot password?'),
+                  ),
+                ),
               ],
             )),
+        ),
       ),
     ))));
   }

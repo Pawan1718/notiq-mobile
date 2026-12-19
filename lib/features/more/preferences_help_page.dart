@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../notifications/notification_repository.dart';
 import '../notifications/chat_sounds.dart';
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/biometric_lock.dart';
 import 'profile_page.dart';
 
 const _storage = FlutterSecureStorage(
@@ -174,6 +175,7 @@ class PreferencesPage extends ConsumerWidget {
               ),
             ),
             const Divider(height: 32),
+            const _BiometricLockSetting(),
             const WorkspaceAlertPreferences(),
             const Divider(height: 32),
             ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.person_outline),
@@ -221,4 +223,64 @@ class HelpSupportPage extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _BiometricLockSetting extends StatefulWidget {
+  const _BiometricLockSetting();
+
+  @override
+  State<_BiometricLockSetting> createState() => _BiometricLockSettingState();
+}
+
+class _BiometricLockSettingState extends State<_BiometricLockSetting> {
+  final BiometricLock _lock = BiometricLock();
+  bool? _enabled;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final enabled = await _lock.isEnabled();
+      if (mounted) setState(() => _enabled = enabled);
+    } catch (_) {
+      if (mounted) setState(() => _enabled = false);
+    }
+  }
+
+  Future<void> _setEnabled(bool enabled) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      if (enabled) {
+        if (!await _lock.enable()) return;
+      } else {
+        await _lock.disable();
+      }
+      if (mounted) setState(() => _enabled = enabled);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Biometric lock could not be updated.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _enabled == null
+      ? const SizedBox.shrink()
+      : SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Biometric app lock'),
+          subtitle: const Text('Require fingerprint or face authentication to unlock Notiq.'),
+          value: _enabled!,
+          onChanged: _saving ? null : _setEnabled,
+        );
 }
