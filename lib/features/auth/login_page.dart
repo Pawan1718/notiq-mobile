@@ -53,7 +53,19 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       padding: const EdgeInsets.all(24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
-        child: Form(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: 1),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero : const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          builder: (context, progress, child) => Opacity(
+            opacity: progress,
+            child: Transform.translate(
+              offset: Offset(0, (1 - progress) * 10),
+              child: child,
+            ),
+          ),
+          child: Form(
             key: _form,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -150,9 +162,19 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 .login(_email.text, _password.text);
                           },
                     ),
-                TextButton(onPressed: auth.isLoading ? null : () => Navigator.push<void>(context, MaterialPageRoute(builder: (_) => PasswordRecoveryPage(initialEmail: _email.text))), child: const Text('Forgot password?')),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: auth.isLoading ? null : () =>
+                        Navigator.push<void>(context,
+                            MaterialPageRoute(builder: (_) =>
+                                PasswordRecoveryPage(initialEmail: _email.text))),
+                    child: const Text('Forgot password?'),
+                  ),
+                ),
               ],
             )),
+        ),
       ),
     ))));
   }
