@@ -24,10 +24,17 @@ class SecureSessionStore {
       final session = LoginSession.fromJson({'accessToken':token,'expiresAtUtc':expiresAt.toUtc().toIso8601String(),
         'tenantId':tenantId,'name':name,'email':email,'userId':userId,'role':role});
       _blocked = true;
-      await _deleteLegacy();
-      await _storage.write(key:_key,value:jsonEncode(session.toJson()));
-      await _storage.write(key:_accountKey,value:jsonEncode({'email':session.email,'name':session.name,'tenantId':session.tenantId}));
-      _blocked = false;
+      try {
+        await _storage.write(key:_key,value:jsonEncode(session.toJson()));
+      } finally {
+        _blocked = false;
+      }
+      try {
+        await _storage.write(key:_accountKey,value:jsonEncode({'email':session.email,'name':session.name,'tenantId':session.tenantId}));
+        await _deleteLegacy();
+      } catch (_) {
+        // Remembered account is optional; do not invalidate a successful login.
+      }
     });
 
   Future<void> _deleteLegacy() async {
@@ -74,13 +81,17 @@ class SecureSessionStore {
       if (data is! Map || data['accessToken'] != token) return false;
       await _clear();
       return true;
-    } catch (_) { _blocked = true; return true; }
+    } catch (_) { return false; }
   });
 
   Future<void> _clear() async {
     _blocked = true;
-    await _storage.delete(key:_key);
-    await _deleteLegacy();
+    try {
+      await _storage.delete(key:_key);
+      await _deleteLegacy();
+    } finally {
+      _blocked = false;
+    }
   }
 
   Future<void> clear() => _serial(_clear);
