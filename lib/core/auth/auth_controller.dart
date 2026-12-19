@@ -26,6 +26,10 @@ final apiClientProvider = Provider<ApiClient>((ref) {
   return client;
 });
 final authProvider = AsyncNotifierProvider<AuthController,bool>(AuthController.new);
+final savedAccountsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) {
+  ref.watch(sessionEpochProvider);
+  return ref.read(sessionStoreProvider).readSavedAccounts();
+});
 final savedAccountProvider = FutureProvider<Map<String, dynamic>?>((ref) {
   ref.watch(sessionEpochProvider);
   return ref.read(sessionStoreProvider).readSavedAccount();
@@ -107,4 +111,9 @@ class AuthController extends AsyncNotifier<bool> {
     finally { _busy = false; state = const AsyncData(false); }
   }
   Future<void> logout() => sessionExpired(SessionEndReason.signedOut);
+
+  Future<void> forgetSavedAccount(String email) async {
+    await ref.read(sessionStoreProvider).forgetAccount(email);
+    ref.read(sessionEpochProvider.notifier).state++;
+  }
 }
