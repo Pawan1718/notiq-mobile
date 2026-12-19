@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/api/api_config.dart';
@@ -81,11 +82,27 @@ class _NotiqAppState extends ConsumerState<NotiqApp>
     ref.read(authProvider.notifier).checkSession();
     if (!_backgrounded || _authenticating) return;
     _backgrounded = false;
-    if (_biometricEnabled && ref.read(authProvider).valueOrNull == true) {
+    unawaited(_checkForegroundLock());
+  }
+
+  Future<void> _checkForegroundLock() async {
+    try {
+      // Re-read the preference: it can change while the app is running.
+      final enabled = await _biometrics.isEnabled();
+      if (!mounted) return;
+      _biometricEnabled = enabled;
+      if (!enabled) {
+        if (_locked) setState(() => _locked = false);
+        return;
+      }
+      if (ref.read(authProvider).valueOrNull != true) return;
       setState(() { _locked = true; _checkingLock = false; });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _unlock();
-      });
+      await _unlock();
+    } catch (_) {
+      // Keep an already enabled lock closed if preference storage is unavailable.
+      if (mounted && _biometricEnabled && ref.read(authProvider).valueOrNull == true) {
+        setState(() => _locked = true);
+      }
     }
   }
 
