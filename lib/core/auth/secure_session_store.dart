@@ -55,7 +55,15 @@ class SecureSessionStore {
   }
 
   Future<LoginSession?> readSession() => _serial(() async {
-    try { return await _read(); } catch (_) { return null; }
+    // Storage failures are not proof that credentials expired. Callers must
+    // distinguish them from an absent/expired or malformed session.
+    try {
+      return await _read();
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
   });
 
   /// Account identity is separate from authentication credentials.
