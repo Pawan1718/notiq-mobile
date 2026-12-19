@@ -19,6 +19,9 @@ class FakeSessionStore extends SecureSessionStore {
   }
 
   @override
+  Future<String?> readRefreshToken() async => null;
+
+  @override
   Future<void> clear() async {
     clearCalls++;
     session = null;
