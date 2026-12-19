@@ -18,6 +18,7 @@ final apiClientProvider = Provider<ApiClient>((ref) {
   final epoch = ref.watch(sessionEpochProvider);
   final client = ApiClient(ref.read(sessionStoreProvider));
   var active = true;
+  client.onRefresh = () => ref.read(authProvider.notifier).refreshSession();
   client.onUnauthorized = () {
     if (active && ref.read(sessionEpochProvider) == epoch) {
       unawaited(ref.read(authProvider.notifier).sessionExpired(SessionEndReason.unauthorized));
@@ -45,14 +46,30 @@ class AuthController extends AsyncNotifier<bool> {
   Timer? _expiry;
   bool _busy = false;
   int _generation = 0;
+  Future<bool>? _refreshing;
 
   @override
   Future<bool> build() async {
     ref.onDispose(() { _expiry?.cancel(); _generation++; });
     final session = await ref.read(sessionStoreProvider).readSession();
     if (session == null) {
-      // Clear invalid credentials only; retain the remembered account identity.
-      try { await ref.read(sessionStoreProvider).clear(); } catch (_) {}
+      final refreshed = await refreshSession();
+      if (refreshed) {
+        final restored = await ref.read(sessionStoreProvider).readSession();
+        if (restored != null) _arm(restored);
+        return true;
+      }
+      // If the network is unavailable, retain a refreshable account rather
+      // than interpreting an offline failure as an invalid credential.
+      try {
+        if (await ref.read(sessionStoreProvider).readRefreshToken() != null) {
+          _expiry = Timer(const Duration(minutes: 1), () { unawaited(checkSession()); });
+          return true;
+        }
+        await ref.read(sessionStoreProvider).clear();
+      } catch (_) {
+        return false;
+      }
       return false;
     }
     _arm(session);
@@ -72,8 +89,14 @@ class AuthController extends AsyncNotifier<bool> {
     final generation = _generation;
     final session = await ref.read(sessionStoreProvider).readSession();
     if (generation != _generation || _busy || state.valueOrNull != true) return;
-    if (session == null) { await sessionExpired(SessionEndReason.expired); }
-    else { _arm(session); }
+    if (session == null) {
+      final refreshed = await refreshSession();
+      if (!refreshed) {
+        // Offline: preserve session for a later retry.
+        _expiry?.cancel();
+        _expiry = Timer(const Duration(minutes: 1), () { unawaited(checkSession()); });
+      }
+    } else { _arm(session); }
   }
 
   Future<void> login(String email,String password) async {
@@ -83,12 +106,13 @@ class AuthController extends AsyncNotifier<bool> {
     state = const AsyncLoading();
     try {
       final response = await ref.read(apiClientProvider).post<LoginSession>(
-        '/api/auth/login',{'email':email.trim(),'password':password},LoginSession.fromJson,anonymous:true);
+        '/api/auth/mobile/login',{'email':email.trim(),'password':password},LoginSession.fromJson,anonymous:true);
       final session = response.data;
       if (session == null) throw const ApiFailure('No session returned.');
       if (generation != _generation) return;
       await ref.read(sessionStoreProvider).save(token:session.accessToken,expiresAt:session.expiresAtUtc,
-        tenantId:session.tenantId,name:session.name,email:session.email,userId:session.userId,role:session.role);
+        tenantId:session.tenantId,name:session.name,email:session.email,userId:session.userId,role:session.role,
+        refreshToken: session.refreshToken);
       if (generation != _generation) return;
       ref.read(sessionEndReasonProvider.notifier).state = null;
       _arm(session);
@@ -97,6 +121,47 @@ class AuthController extends AsyncNotifier<bool> {
     } catch (e,s) {
       if (generation == _generation) state = AsyncError(e,s);
     } finally { if (generation == _generation) _busy = false; }
+  }
+
+  Future<bool> refreshSession() {
+    final existing = _refreshing;
+    if (existing != null) return existing;
+    final future = _doRefresh();
+    _refreshing = future;
+    return future.whenComplete(() { _refreshing = null; });
+  }
+
+  Future<bool> _doRefresh() async {
+    final store = ref.read(sessionStoreProvider);
+    String? token;
+    try { token = await store.readRefreshToken(); }
+    catch (_) { return false; }
+    if (token == null || token.isEmpty) return false;
+    final generation = _generation;
+    try {
+      final response = await ref.read(apiClientProvider).post<LoginSession>(
+        '/api/auth/mobile/refresh', {'refreshToken': token},
+        LoginSession.fromJson, anonymous: true,
+      );
+      final session = response.data;
+      if (session == null || session.refreshToken == null ||
+          session.refreshToken!.isEmpty || generation != _generation) return false;
+      // Refreshed access and refresh credentials must change together.
+      await store.save(
+        token: session.accessToken, expiresAt: session.expiresAtUtc,
+        tenantId: session.tenantId, name: session.name,
+        email: session.email, userId: session.userId,
+        role: session.role, refreshToken: session.refreshToken,
+      );
+      _arm(session);
+      return true;
+    } on ApiFailure catch (error) {
+      if (error.statusCode == 401 && generation == _generation) {
+        // A definitive server denial ends this session; network failures do not.
+        await sessionExpired(SessionEndReason.unauthorized);
+      }
+      return false;
+    } catch (_) { return false; }
   }
 
   Future<void> sessionExpired(SessionEndReason reason) async {
@@ -112,7 +177,21 @@ class AuthController extends AsyncNotifier<bool> {
     catch (_) { ref.read(sessionEndReasonProvider.notifier).state = SessionEndReason.invalid; }
     finally { _busy = false; state = const AsyncData(false); }
   }
-  Future<void> logout() => sessionExpired(SessionEndReason.signedOut);
+  Future<void> logout() async {
+    // Revoke server-side first when reachable; local sign-out always wins.
+    String? token;
+    try { token = await ref.read(sessionStoreProvider).readRefreshToken(); }
+    catch (_) {}
+    if (token != null && token.isNotEmpty) {
+      try {
+        await ref.read(apiClientProvider).post<Object?>(
+          '/api/auth/mobile/revoke', {'refreshToken': token},
+          (value) => value, anonymous: true,
+        );
+      } catch (_) {}
+    }
+    await sessionExpired(SessionEndReason.signedOut);
+  }
 
   Future<void> forgetSavedAccount(String email) async {
     await ref.read(sessionStoreProvider).forgetAccount(email);
