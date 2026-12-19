@@ -106,9 +106,14 @@ class AuthController extends AsyncNotifier<bool> {
     if (session == null) {
       final refreshed = await refreshSession();
       if (!refreshed && !_refreshDenied) {
-        // Offline: preserve session for a later retry.
-        _expiry?.cancel();
-        _expiry = Timer(const Duration(minutes: 1), () { unawaited(checkSession()); });
+        final refreshToken = await ref.read(sessionStoreProvider).readRefreshToken();
+        if (refreshToken == null) {
+          await sessionExpired(SessionEndReason.expired);
+        } else {
+          // No expired token can authorize requests. Keep the refresh token
+          // for recovery when the device returns online.
+          state = const AsyncData(false);
+        }
       }
     } else { _arm(session); }
   }
