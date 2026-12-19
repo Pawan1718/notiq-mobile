@@ -29,4 +29,5 @@ flutter:
   assets:
     - assets/branding/notiq-mark.png
     - assets/branding/mintiq-mark.svg
+    - assets/branding/login-abstract.svg
     - assets/icons/channels/
