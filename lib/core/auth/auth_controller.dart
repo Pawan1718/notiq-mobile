@@ -9,6 +9,7 @@ import 'secure_session_store.dart';
 enum SessionEndReason { expired, unauthorized, invalid, signedOut }
 final sessionEndReasonProvider = StateProvider<SessionEndReason?>((ref) => null);
 final sessionEpochProvider = StateProvider<int>((ref) => 0);
+final savedAccountsRevisionProvider = StateProvider<int>((ref) => 0);
 final sessionStoreProvider = Provider<SecureSessionStore>(
   (ref) => SecureSessionStore(const FlutterSecureStorage(
       aOptions: AndroidOptions(encryptedSharedPreferences: true))),
@@ -27,6 +28,7 @@ final apiClientProvider = Provider<ApiClient>((ref) {
 });
 final authProvider = AsyncNotifierProvider<AuthController,bool>(AuthController.new);
 final savedAccountsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) {
+  ref.watch(savedAccountsRevisionProvider);
   ref.watch(sessionEpochProvider);
   return ref.read(sessionStoreProvider).readSavedAccounts();
 });
@@ -114,6 +116,6 @@ class AuthController extends AsyncNotifier<bool> {
 
   Future<void> forgetSavedAccount(String email) async {
     await ref.read(sessionStoreProvider).forgetAccount(email);
-    ref.read(sessionEpochProvider.notifier).state++;
+    ref.read(savedAccountsRevisionProvider.notifier).state++;
   }
 }
