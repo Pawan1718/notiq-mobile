@@ -101,6 +101,11 @@ class MorePage extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 20),
+            TextButton.icon(
+              onPressed: () => ref.read(authProvider.notifier).logout(),
+              icon: const Icon(Icons.switch_account_outlined),
+              label: const Text('Switch account'),
+            ),
             OutlinedButton.icon(
               onPressed: () => ref.read(authProvider.notifier).logout(),
               icon: Icon(Icons.logout_rounded, color: colors.error),
