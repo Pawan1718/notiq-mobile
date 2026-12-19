@@ -79,7 +79,7 @@ class _NotiqAppState extends ConsumerState<NotiqApp>
       return;
     }
     if (state != AppLifecycleState.resumed) return;
-    ref.read(authProvider.notifier).checkSession();
+    unawaited(ref.read(authProvider.notifier).recoverSession());
     if (!_backgrounded || _authenticating) return;
     _backgrounded = false;
     unawaited(_checkForegroundLock());
