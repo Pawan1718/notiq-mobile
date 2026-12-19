@@ -196,7 +196,7 @@ class AuthController extends AsyncNotifier<bool> {
         await ref.read(apiClientProvider).post<Object?>(
           '/api/auth/mobile/revoke', {'refreshToken': token},
           (value) => value, anonymous: true,
-        );
+        ).timeout(const Duration(seconds: 2));
       } catch (_) {}
     }
     await sessionExpired(SessionEndReason.signedOut);
