@@ -174,6 +174,15 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             letterSpacing: -0.75,
                           ),
                         ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Welcome back',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontSize: 13,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
                         SizedBox(height: headingGap),
                         Text(
                           'Email',
