@@ -43,7 +43,7 @@ class ApiClient {
           handler.reject(DioException(requestOptions:options,error:'Authentication unavailable'));
           return;
         }
-        if (_closed || (_boundToken != null && _boundToken != token && options.extra['authRetried'] != true)) {
+        if (_closed) {
           handler.reject(DioException(requestOptions:options,error:'Session changed')); return;
         }
         _boundToken = token;
@@ -52,7 +52,7 @@ class ApiClient {
       }
       handler.next(options);
     }, onResponse: (response, handler) async {
-      final token = response.requestOptions.extra.remove('sessionToken');
+      final token = response.requestOptions.extra['sessionToken'];
       if (_closed) { handler.reject(DioException(requestOptions:response.requestOptions,error:'Session client closed')); return; }
       if (response.statusCode == 401 && token is String) {
         if (response.requestOptions.extra['authRetried'] != true) {
