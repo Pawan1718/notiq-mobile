@@ -78,6 +78,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         ref.watch(savedAccountsProvider).valueOrNull ?? <Map<String, dynamic>>[];
     final auth = ref.watch(authProvider);
     final theme = Theme.of(context);
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final headingGap = (viewportHeight * 0.15).clamp(64.0, 130.0);
     final compactTheme = theme.copyWith(
       inputDecorationTheme: theme.inputDecorationTheme.copyWith(
         isDense: true,
@@ -133,7 +135,26 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Center(child: NotiqBrand(compact: true)),
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 14),
+                        Text(
+                          'Login',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.7,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          height: 18,
+                          child: CustomPaint(
+                            painter: _SubtleWavePainter(
+                              color: theme.colorScheme.primary.withValues(alpha: 0.22),
+                            ),
+                          ),
+                        ),
+                        SizedBox(height: headingGap),
                         NotiqTextField(
                           controller: _email,
                           keyboardType: TextInputType.emailAddress,
@@ -232,4 +253,37 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       ),
     );
   }
+}
+
+/// A restrained, static separator; never distracts from the login fields.
+class _SubtleWavePainter extends CustomPainter {
+  const _SubtleWavePainter({required this.color});
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final center = size.height / 2;
+    final path = Path()
+      ..moveTo(0, center)
+      ..cubicTo(
+        size.width * 0.25, center - 8,
+        size.width * 0.38, center - 8,
+        size.width * 0.5, center,
+      )
+      ..cubicTo(
+        size.width * 0.62, center + 8,
+        size.width * 0.75, center + 8,
+        size.width, center,
+      );
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SubtleWavePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
