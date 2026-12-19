@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="420" height="760" viewBox="0 0 420 760" fill="none">
-  <g stroke="#8D84FF" stroke-width="1.15" stroke-linecap="round">
-    <path d="M132 -122C319 -109 431 -19 459 126C489 279 391 363 303 368C223 374 152 320 171 245C191 165 302 158 365 214" opacity=".60"/>
-    <path d="M108 -93C298 -88 418 6 438 143C461 290 379 336 313 343C240 351 187 309 197 253C209 190 295 183 348 234" opacity=".36"/>
-    <path d="M86 -62C278 -67 386 24 410 155C430 269 366 314 317 316C260 319 225 284 227 254" opacity=".22"/>
-    <path d="M-121 569C-47 507 23 514 71 567C128 630 90 725 164 785C228 837 347 801 421 747" opacity=".42"/>
-    <path d="M-112 599C-35 542 21 553 59 601C106 660 79 740 156 806" opacity=".25"/>
+  <!-- Quiet corner detail, deliberately clear of the login form. -->
+  <g stroke="#8D84FF" stroke-width="1.1" stroke-linecap="round" fill="none">
+    <path d="M296 -103C368 -79 434 -20 463 76" opacity=".45"/>
+    <path d="M320 -81C384 -56 432 -9 453 66" opacity=".28"/>
+    <path d="M348 -58C400 -34 431 9 443 53" opacity=".16"/>
+    <path d="M-92 622C-22 625 25 670 44 775" opacity=".40"/>
+    <path d="M-78 649C-20 657 5 701 15 778" opacity=".22"/>
   </g>
 </svg>
