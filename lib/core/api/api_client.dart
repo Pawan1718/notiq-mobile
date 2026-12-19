@@ -43,7 +43,7 @@ class ApiClient {
           handler.reject(DioException(requestOptions:options,error:'Authentication unavailable'));
           return;
         }
-        if (_closed || (_boundToken != null && _boundToken != token)) {
+        if (_closed || (_boundToken != null && _boundToken != token && options.extra['authRetried'] != true)) {
           handler.reject(DioException(requestOptions:options,error:'Session changed')); return;
         }
         _boundToken = token;
