@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../notifications/notification_repository.dart';
 import '../notifications/chat_sounds.dart';
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/biometric_lock.dart';
 import 'profile_page.dart';
 
 const _storage = FlutterSecureStorage(
@@ -174,6 +175,37 @@ class PreferencesPage extends ConsumerWidget {
               ),
             ),
             const Divider(height: 32),
+            FutureBuilder<bool>(
+              future: BiometricLock().isEnabled(),
+              builder: (context, snapshot) {
+                if (!snapshot.hasData) return const SizedBox.shrink();
+                return SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Biometric app lock'),
+                  subtitle: const Text('Require fingerprint or face authentication to unlock Notiq.'),
+                  value: snapshot.data!,
+                  onChanged: (enabled) async {
+                    try {
+                      final lock = BiometricLock();
+                      final changed = enabled ? await lock.enable() : await () async {
+                        await lock.disable();
+                        return true;
+                      }();
+                      if (changed && context.mounted) {
+                        // Rebuild the preference after saving.
+                        (context as Element).markNeedsBuild();
+                      }
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Biometric lock could not be updated.')),
+                        );
+                      }
+                    }
+                  },
+                );
+              },
+            ),
             const WorkspaceAlertPreferences(),
             const Divider(height: 32),
             ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.person_outline),
