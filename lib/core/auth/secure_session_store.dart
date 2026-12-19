@@ -7,6 +7,7 @@ class SecureSessionStore {
   SecureSessionStore(this._storage);
   final FlutterSecureStorage _storage;
   static const _key = 'notiq.tenant.session.v2';
+  static const _accountKey = 'notiq.saved.account.v1';
   static const _legacyKeys = ['notiq.access_token','notiq.expires_at_utc','notiq.tenant_id'];
   Future<void> _tail = Future.value();
   bool _blocked = false;
@@ -25,6 +26,7 @@ class SecureSessionStore {
       _blocked = true;
       await _deleteLegacy();
       await _storage.write(key:_key,value:jsonEncode(session.toJson()));
+      await _storage.write(key:_accountKey,value:jsonEncode({'email':session.email,'name':session.name,'tenantId':session.tenantId}));
       _blocked = false;
     });
 
@@ -48,6 +50,18 @@ class SecureSessionStore {
   Future<LoginSession?> readSession() => _serial(() async {
     try { return await _read(); } catch (_) { return null; }
   });
+
+  /// Account identity is separate from authentication credentials.
+  Future<Map<String, dynamic>?> readSavedAccount() => _serial(() async {
+    try {
+      final raw = await _storage.read(key: _accountKey);
+      if (raw == null) return null;
+      final value = jsonDecode(raw);
+      return value is Map<String, dynamic> ? value : null;
+    } catch (_) { return null; }
+  });
+
+  Future<void> removeSavedAccount() => _serial(() => _storage.delete(key: _accountKey));
 
   Future<String?> readValidToken() async => (await readSession())?.accessToken;
 
