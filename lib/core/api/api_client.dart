@@ -23,10 +23,24 @@ class ApiClient {
       }
       options.headers.removeWhere((key, _) => key.toLowerCase() == 'authorization');
       if (options.extra['noAuth'] != true) {
-        final token = await _session.readValidToken();
+        String? token;
+        try {
+          token = await _session.readValidToken();
+          if (token == null && !_closed) {
+            if (await (onRefresh?.call() ?? Future<bool>.value(false))) {
+              token = await _session.readValidToken();
+            }
+          }
+        } catch (error) {
+          handler.reject(DioException(
+            requestOptions: options,
+            error: error,
+            type: DioExceptionType.unknown,
+          ));
+          return;
+        }
         if (token == null) {
-          onUnauthorized?.call();
-          handler.reject(DioException(requestOptions:options,error:'Session expired'));
+          handler.reject(DioException(requestOptions:options,error:'Authentication unavailable'));
           return;
         }
         if (_closed || (_boundToken != null && _boundToken != token)) {
@@ -41,7 +55,38 @@ class ApiClient {
       final token = response.requestOptions.extra.remove('sessionToken');
       if (_closed) { handler.reject(DioException(requestOptions:response.requestOptions,error:'Session client closed')); return; }
       if (response.statusCode == 401 && token is String) {
-        if (await _session.clearIfToken(token)) onUnauthorized?.call();
+        if (response.requestOptions.extra['authRetried'] != true) {
+          bool refreshed = false;
+          try {
+            refreshed = await (onRefresh?.call() ?? Future<bool>.value(false));
+          } catch (_) {}
+          if (refreshed && !_closed) {
+            final freshToken = await _session.readValidToken();
+            if (freshToken != null && freshToken != token) {
+              _boundToken = freshToken;
+              final retry = response.requestOptions.copyWith(
+                headers: {
+                  ...response.requestOptions.headers,
+                  'Authorization': 'Bearer $freshToken',
+                },
+                extra: {
+                  ...response.requestOptions.extra,
+                  'authRetried': true,
+                  'sessionToken': freshToken,
+                },
+              );
+              try {
+                handler.resolve(await dio.fetch<Object?>(retry));
+              } catch (error) {
+                handler.reject(error is DioException
+                    ? error : DioException(requestOptions:retry,error:error));
+              }
+              return;
+            }
+          }
+        }
+        // Only an explicit refresh denial should end the persisted session;
+        // transient network failures must not log the user out.
       }
       if (response.statusCode != null && response.statusCode! >= 300 && response.statusCode! < 400) {
         handler.reject(DioException(requestOptions:response.requestOptions,error:'Unexpected API redirect'));
@@ -54,9 +99,10 @@ class ApiClient {
   final SecureSessionStore _session;
   final Dio dio;
   void Function()? onUnauthorized;
+  Future<bool> Function()? onRefresh;
   bool _closed = false;
   String? _boundToken;
-  void close() { _closed = true; _boundToken = null; onUnauthorized = null; dio.close(force: true); }
+  void close() { _closed = true; _boundToken = null; onUnauthorized = null; onRefresh = null; dio.close(force: true); }
 
   Future<ApiResponse<T>> mutate<T>(
       String path, String method, T Function(Object?) parse,
