@@ -8,6 +8,7 @@ class SecureSessionStore {
   final FlutterSecureStorage _storage;
   static const _key = 'notiq.tenant.session.v2';
   static const _accountKey = 'notiq.saved.account.v1';
+  static const _accountsKey = 'notiq.saved.accounts.v1';
   static const _legacyKeys = ['notiq.access_token','notiq.expires_at_utc','notiq.tenant_id'];
   Future<void> _tail = Future.value();
   bool _blocked = false;
@@ -31,6 +32,17 @@ class SecureSessionStore {
       }
       try {
         await _storage.write(key:_accountKey,value:jsonEncode({'email':session.email,'name':session.name,'tenantId':session.tenantId}));
+        final accounts = await _readSavedAccounts();
+        accounts.removeWhere((item) =>
+            item['email']?.toString().toLowerCase() == session.email.toLowerCase());
+        accounts.insert(0, {
+          'email': session.email,
+          'name': session.name,
+          'tenantId': session.tenantId,
+        });
+        await _storage.write(
+          key: _accountsKey, value: jsonEncode(accounts.take(10).toList()),
+        );
         await _deleteLegacy();
       } catch (_) {
         // Remembered account is optional; do not invalidate a successful login.
@@ -76,7 +88,42 @@ class SecureSessionStore {
     } catch (_) { return null; }
   });
 
-  Future<void> removeSavedAccount() => _serial(() => _storage.delete(key: _accountKey));
+  Future<List<Map<String, dynamic>>> _readSavedAccounts() async {
+    final raw = await _storage.read(key: _accountsKey);
+    if (raw != null) {
+      final value = jsonDecode(raw);
+      if (value is List) {
+        return value.whereType<Map<String, dynamic>>().toList();
+      }
+    }
+    final legacy = await _storage.read(key: _accountKey);
+    if (legacy == null) return [];
+    final value = jsonDecode(legacy);
+    return value is Map<String, dynamic> ? [value] : [];
+  }
+
+  Future<List<Map<String, dynamic>>> readSavedAccounts() => _serial(() async {
+    try { return await _readSavedAccounts(); } catch (_) { return []; }
+  });
+
+  Future<void> forgetAccount(String email) => _serial(() async {
+    final accounts = await _readSavedAccounts();
+    accounts.removeWhere((item) =>
+        item['email']?.toString().toLowerCase() == email.toLowerCase());
+    await _storage.write(key: _accountsKey, value: jsonEncode(accounts));
+    final raw = await _storage.read(key: _accountKey);
+    if (raw != null) {
+      final last = jsonDecode(raw);
+      if (last is Map && last['email']?.toString().toLowerCase() == email.toLowerCase()) {
+        await _storage.delete(key: _accountKey);
+      }
+    }
+  });
+
+  Future<void> removeSavedAccount() => _serial(() async {
+    await _storage.delete(key: _accountKey);
+    await _storage.delete(key: _accountsKey);
+  });
 
   Future<String?> readValidToken() async => (await readSession())?.accessToken;
 
