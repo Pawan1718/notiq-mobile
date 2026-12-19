@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/theme/notiq_brand.dart';
 import '../../core/widgets/notiq_button.dart';
-import '../../core/widgets/notiq_text_field.dart';
 import 'password_recovery_page.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
@@ -79,20 +78,33 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final auth = ref.watch(authProvider);
     final theme = Theme.of(context);
     final viewportHeight = MediaQuery.sizeOf(context).height;
-    final headingGap = (viewportHeight * 0.15).clamp(64.0, 130.0);
+    final headingGap = (viewportHeight * 0.085).clamp(36.0, 72.0);
+    final outline = theme.colorScheme.outlineVariant;
     final compactTheme = theme.copyWith(
       inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+        filled: false,
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 13,
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        border: UnderlineInputBorder(
+          borderSide: BorderSide(color: outline),
+        ),
+        enabledBorder: UnderlineInputBorder(
+          borderSide: BorderSide(color: outline),
+        ),
+        focusedBorder: UnderlineInputBorder(
+          borderSide: BorderSide(
+            color: theme.colorScheme.primary,
+            width: 1.5,
+          ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 44),
+          backgroundColor: theme.colorScheme.primary,
+          foregroundColor: theme.colorScheme.onPrimary,
+          minimumSize: const Size.fromHeight(48),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(9),
           ),
           textStyle: const TextStyle(
             fontSize: 14,
@@ -155,74 +167,72 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           ),
                         ),
                         SizedBox(height: headingGap),
-                        NotiqTextField(
+                        Text(
+                          'Email',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        TextFormField(
                           controller: _email,
                           keyboardType: TextInputType.emailAddress,
                           textInputAction: TextInputAction.next,
-                          label: 'Email',
-                          suffixIcon: accounts.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Saved accounts',
-                                  icon: const Icon(
-                                    Icons.expand_more_rounded,
-                                    size: 20,
+                          autofillHints: const [AutofillHints.email],
+                          decoration: InputDecoration(
+                            hintText: 'Enter your email',
+                            suffixIcon: accounts.isEmpty
+                                ? null
+                                : IconButton(
+                                    tooltip: 'Saved accounts',
+                                    icon: const Icon(
+                                      Icons.expand_more_rounded,
+                                      size: 20,
+                                    ),
+                                    onPressed: () => _chooseSavedAccount(accounts),
                                   ),
-                                  onPressed: () => _chooseSavedAccount(accounts),
-                                ),
+                          ),
                           validator: (value) => value != null &&
                                   RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
                                       .hasMatch(value.trim())
                               ? null
                               : 'Enter a valid email',
                         ),
-                        const SizedBox(height: 12),
-                        NotiqTextField(
+                        const SizedBox(height: 18),
+                        Text(
+                          'Password',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        TextFormField(
                           controller: _password,
-                          label: 'Password',
                           obscureText: _obscure,
-                          suffixIcon: IconButton(
-                            tooltip: _obscure ? 'Show password' : 'Hide password',
-                            onPressed: () =>
-                                setState(() => _obscure = !_obscure),
-                            icon: Icon(
-                              _obscure
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                              size: 20,
+                          autofillHints: const [AutofillHints.password],
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) async {
+                            if (auth.isLoading || !_form.currentState!.validate()) return;
+                            await ref.read(authProvider.notifier).login(
+                                  _email.text, _password.text);
+                          },
+                          decoration: InputDecoration(
+                            hintText: 'Enter your password',
+                            suffixIcon: IconButton(
+                              tooltip: _obscure ? 'Show password' : 'Hide password',
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                              icon: Icon(
+                                _obscure
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                size: 20,
+                              ),
                             ),
                           ),
                           validator: (value) => (value?.length ?? 0) >= 8
                               ? null
                               : 'Minimum 8 characters',
                         ),
-                        if (auth.hasError) ...[
-                          const SizedBox(height: 10),
-                          Text(
-                            'Sign in failed. Check your details or connection.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: theme.colorScheme.error,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          height: 44,
-                          child: NotiqButton(
-                            label: 'Sign in',
-                            loading: auth.isLoading,
-                            onPressed: auth.isLoading
-                                ? null
-                                : () async {
-                                    if (!_form.currentState!.validate()) return;
-                                    await ref.read(authProvider.notifier).login(
-                                          _email.text,
-                                          _password.text,
-                                        );
-                                  },
-                          ),
-                        ),
+                        const SizedBox(height: 6),
                         Align(
                           alignment: Alignment.centerRight,
                           child: TextButton(
@@ -240,6 +250,33 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               'Forgot password?',
                               style: TextStyle(fontSize: 12),
                             ),
+                          ),
+                        ),
+                        if (auth.hasError) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Sign in failed. Check your details or connection.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: theme.colorScheme.error,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          height: 48,
+                          child: NotiqButton(
+                            label: 'Sign in',
+                            loading: auth.isLoading,
+                            onPressed: auth.isLoading
+                                ? null
+                                : () async {
+                                    if (!_form.currentState!.validate()) return;
+                                    await ref.read(authProvider.notifier).login(
+                                          _email.text,
+                                          _password.text,
+                                        );
+                                  },
                           ),
                         ),
                       ],
