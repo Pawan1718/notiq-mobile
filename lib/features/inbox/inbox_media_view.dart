@@ -66,6 +66,62 @@ class InboxMediaView extends StatelessWidget {
     final uri = InboxMediaRules.safeUri(message.attachmentUrl);
     final kind = mediaKind(message);
     final name = message.attachmentName.isEmpty ? kind.name : message.attachmentName;
+    if (uri != null && kind == InboxMediaKind.image) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            onTap: () => open(context, uri),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.network(
+                uri.toString(),
+                width: 250,
+                height: 220,
+                fit: BoxFit.cover,
+                loadingBuilder: (context, child, progress) => progress == null
+                    ? child
+                    : SizedBox(
+                        width: 250,
+                        height: 220,
+                        child: Center(
+                          child: CircularProgressIndicator(
+                            value: (progress.expectedTotalBytes ?? 0) <= 0
+                                ? null
+                                : (progress.cumulativeBytesLoaded /
+                                        progress.expectedTotalBytes!)
+                                    .clamp(0.0, 1.0)
+                                    .toDouble(),
+                          ),
+                        ),
+                      ),
+                errorBuilder: (_, __, ___) => Container(
+                  width: 250,
+                  height: 120,
+                  color: foreground.withValues(alpha: .08),
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.broken_image_outlined, color: foreground),
+                      const SizedBox(height: 4),
+                      Text('Image preview unavailable',
+                          style: TextStyle(color: foreground, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: foreground, fontSize: 12)),
+          ),
+        ],
+      );
+    }
     if (uri != null && (kind == InboxMediaKind.audio || kind == InboxMediaKind.video)) {
       return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: foreground, fontSize: 12)),
