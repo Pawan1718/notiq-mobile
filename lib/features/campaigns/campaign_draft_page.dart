@@ -23,6 +23,10 @@ class CampaignDraftPage extends ConsumerStatefulWidget {
 }
 
 class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
+  // Reuse one key for this campaign attempt so a retry cannot create a duplicate send.
+  late final String campaignIdempotencyKey =
+      'campaign-${DateTime.now().microsecondsSinceEpoch}';
+
   Map<String,dynamic> get initial => widget.seed ?? widget.existing?.raw ?? const {};
   bool get isRetarget => widget.id == null && widget.seed?.containsKey('retargetContactIds') == true;
   Set<int> get retargetIds => {
@@ -304,7 +308,7 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       }
     }
     if (scheduleValidation != null) throw StateError(scheduleValidation!);
-    return {'campaignName': name.text.trim(), 'channel': channel, 'audienceType': audience,
+    return {'campaignName': name.text.trim(), 'idempotencyKey': campaignIdempotencyKey, 'channel': channel, 'audienceType': audience,
       'providerSettingId': effectiveSenderId, 'contactGroupId': audience == 3 ? optional(group) : null,
       'templateId': approvedOnly || useTemplate ? optional(template) : null,
       'subject': approvedOnly ? '' : selected?['subject'] ?? subject.text.trim(), 'body': selected?['body'] ?? body.text.trim(),
