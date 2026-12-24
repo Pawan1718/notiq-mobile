@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notiq_mobile/features/campaigns/campaign_repository.dart';
+import 'package:notiq_mobile/features/campaigns/campaigns_page.dart';
 
 void main() {
   test('campaign list matches backend payload', () {
@@ -33,5 +34,23 @@ void main() {
     expect(report.recipients.length, 1);
     expect(report.totalPages, 2);
     expect(number(report.summary['failed']), 1);
+  });
+  test('campaign detail status label formats CompletedWithFailures and PartiallyCancelled accurately', () {
+    expect(
+      formatCampaignDetailStatusLabel('CompletedWithFailures', failedCount: 3),
+      'Completed with failures',
+    );
+    expect(
+      formatCampaignDetailStatusLabel('CompletedWithFailures', failedCount: 0),
+      'Completed',
+    );
+    expect(
+      formatCampaignDetailStatusLabel('PartiallyCancelled', failedCount: 0),
+      'Partially cancelled',
+    );
+    expect(
+      formatCampaignDetailStatusLabel('Cancelled', failedCount: 0),
+      'Cancelled',
+    );
   });
 }
