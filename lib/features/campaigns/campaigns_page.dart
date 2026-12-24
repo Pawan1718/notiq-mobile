@@ -701,6 +701,23 @@ enum _CampaignDetailAction {
   refresh, edit, publish, delete, duplicate, retry, reschedule, cancel,
 }
 
+String formatCampaignDetailStatusLabel(String rawStatus, {int failedCount = 0}) {
+  final status = rawStatus.trim();
+  final normalized = status.toLowerCase();
+  return switch (normalized) {
+    'completedwithfailures' => failedCount > 0 ? 'Completed with failures' : 'Completed',
+    'partiallycancelled' || 'partiallycanceled' => 'Partially cancelled',
+    'processing' || 'running' => 'Running',
+    'completed' => 'Completed',
+    'cancelled' || 'canceled' => 'Cancelled',
+    'draft' => 'Draft',
+    'queued' => 'Queued',
+    'scheduled' => 'Scheduled',
+    '' => 'Unknown',
+    _ => status,
+  };
+}
+
 class _CampaignDetailHeader extends StatelessWidget {
   const _CampaignDetailHeader({required this.item, this.failedCount});
   final CampaignDetail item;
@@ -715,20 +732,8 @@ class _CampaignDetailHeader extends StatelessWidget {
     final created = DateTime.tryParse('${item.raw['createdAt'] ?? item.raw['createdAtUtc']}')?.toLocal();
     final dateLabel = created == null ? null :
         '${MaterialLocalizations.of(context).formatShortDate(created)} · ${TimeOfDay.fromDateTime(created).format(context)}';
-    final status = item.status.trim();
-    final normalized = status.toLowerCase();
     final failed = number(failedCount ?? item.raw['failedCount']);
-    final label = switch (normalized) {
-      'completedwithfailures' => failed > 0 ? 'Completed' : 'Completed with failures',
-      'processing' || 'running' => 'Running',
-      'completed' => 'Completed',
-      'cancelled' || 'canceled' => 'Cancelled',
-      'draft' => 'Draft',
-      'queued' => 'Queued',
-      'scheduled' => 'Scheduled',
-      '' => 'Unknown',
-      _ => status,
-    };
+    final label = formatCampaignDetailStatusLabel(item.status, failedCount: failed);
     final secondary = theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
