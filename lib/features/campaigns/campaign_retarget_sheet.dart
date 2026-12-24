@@ -6,6 +6,22 @@ import 'campaign_draft_page.dart';
 
 /// Selected-recipient retargeting uses a dedicated saved audience so the
 /// server resolves consent, contact addresses and personalization itself.
+Map<String, dynamic> buildRetargetSeedPayload({
+  required int campaignId,
+  required String campaignName,
+  required int contactGroupId,
+  required Iterable<int> retargetContactIds,
+}) =>
+    <String, dynamic>{
+      'campaignName': campaignName,
+      'channel': 4,
+      'audienceType': 3,
+      'contactGroupId': contactGroupId,
+      'parentCampaignId': campaignId,
+      'triggerEvent': 'ManualRetarget',
+      'retargetContactIds': retargetContactIds.toList()..sort(),
+    };
+
 Future<void> showCampaignRetargetSheet(BuildContext context, {
   required int campaignId, required Set<int> contactIds, required int unlinkedCount,
 }) async {
@@ -71,13 +87,15 @@ class _RetargetSheetState extends ConsumerState<_RetargetSheet> {
         ref.invalidate(contactDetailProvider(contactId));
       }
       setState(() => busy = false);
-      Navigator.pop(context, <String, dynamic>{
-        'campaignName': label,
-        'channel': 4,
-        'audienceType': 3,
-        'contactGroupId': id,
-        'retargetContactIds': widget.ids.toList()..sort(),
-      });
+      Navigator.pop(
+        context,
+        buildRetargetSeedPayload(
+          campaignId: widget.campaignId,
+          campaignName: label,
+          contactGroupId: id,
+          retargetContactIds: widget.ids,
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
       ref.invalidate(contactGroupsProvider);

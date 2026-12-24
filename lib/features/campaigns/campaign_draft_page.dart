@@ -23,9 +23,10 @@ class CampaignDraftPage extends ConsumerStatefulWidget {
 }
 
 class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
-  // Reuse one key for this campaign attempt so a retry cannot create a duplicate send.
-  late final String campaignIdempotencyKey =
+  // Reuse one key for identical retries, but regenerate if fields change after a failed launch.
+  String campaignIdempotencyKey =
       'campaign-${DateTime.now().microsecondsSinceEpoch}';
+  String? _failedPayloadSignature;
 
   Map<String,dynamic> get initial => widget.seed ?? widget.existing?.raw ?? const {};
   bool get isRetarget => widget.id == null && widget.seed?.containsKey('retargetContactIds') == true;
@@ -308,14 +309,36 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       }
     }
     if (scheduleValidation != null) throw StateError(scheduleValidation!);
-    return {'campaignName': name.text.trim(), 'idempotencyKey': campaignIdempotencyKey, 'channel': channel, 'audienceType': audience,
-      'providerSettingId': effectiveSenderId, 'contactGroupId': audience == 3 ? optional(group) : null,
+    final parentId = number(initial['parentCampaignId']);
+    final triggerEvent = initial['triggerEvent']?.toString().trim();
+    final map = <String, dynamic>{
+      'campaignName': name.text.trim(),
+      'channel': channel,
+      'audienceType': audience,
+      'providerSettingId': effectiveSenderId,
+      'contactGroupId': audience == 3 ? optional(group) : null,
       'templateId': approvedOnly || useTemplate ? optional(template) : null,
-      'subject': approvedOnly ? '' : selected?['subject'] ?? subject.text.trim(), 'body': selected?['body'] ?? body.text.trim(),
-      'recipients': recipients, 'hasAttachment': approvedOnly ? uploadedAttachment != null : selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
+      'subject': approvedOnly ? '' : selected?['subject'] ?? subject.text.trim(),
+      'body': selected?['body'] ?? body.text.trim(),
+      'recipients': recipients,
+      'hasAttachment': approvedOnly ? uploadedAttachment != null : selected != null ? selected['hasAttachment'] == true : uploadedAttachment != null,
       for (final key in ['attachmentName','attachmentUrl','attachmentMimeType','attachmentSize']) key: effectiveAttachment?[key] ?? (key == 'attachmentSize' ? null : ''),
-      'whatsAppCommerce': approvedOnly ? null : initial['whatsAppCommerce'], 'previewOnly': false,
-      'scheduledAt': preservedSchedule ? initial['scheduledAtUtc'] : null, 'advancedSchedule': advanced};
+      'whatsAppCommerce': approvedOnly ? null : initial['whatsAppCommerce'],
+      if (parentId > 0) 'parentCampaignId': parentId,
+      if (triggerEvent != null && triggerEvent.isNotEmpty) 'triggerEvent': triggerEvent,
+      if (initial['personalizationOverrides'] != null) 'personalizationOverrides': initial['personalizationOverrides'],
+      if (initial['bodyFallbackValues'] != null) 'bodyFallbackValues': initial['bodyFallbackValues'],
+      'previewOnly': false,
+      'scheduledAt': preservedSchedule ? initial['scheduledAtUtc'] : null,
+      'advancedSchedule': advanced,
+    };
+    final signature = jsonEncode(map);
+    if (_failedPayloadSignature != null && _failedPayloadSignature != signature) {
+      campaignIdempotencyKey = 'campaign-${DateTime.now().microsecondsSinceEpoch}';
+      _failedPayloadSignature = null;
+    }
+    map['idempotencyKey'] = campaignIdempotencyKey;
+    return map;
   }
   Future<Map<String,dynamic>> draftPayload(Map<String,dynamic> value) async {
     final payload = Map<String,dynamic>.from(value);
@@ -502,6 +525,15 @@ class _CampaignDraftPageState extends ConsumerState<CampaignDraftPage> {
       }
       if (mounted) Navigator.pop(context);
     } catch (e) {
+      if (launch) {
+        try {
+          final current = request();
+          current.remove('idempotencyKey');
+          _failedPayloadSignature = jsonEncode(current);
+        } catch (_) {
+          _failedPayloadSignature = '';
+        }
+      }
       if (mounted) _updateComposer(() { error = '$e'; });
     } finally { if (mounted) _updateComposer(() => saving = false); }
   }
