@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notiq_mobile/features/campaigns/campaign_repository.dart';
+import 'package:notiq_mobile/features/campaigns/campaign_retarget_sheet.dart';
 import 'package:notiq_mobile/features/campaigns/campaigns_page.dart';
 
 void main() {
@@ -52,5 +53,17 @@ void main() {
       formatCampaignDetailStatusLabel('Cancelled', failedCount: 0),
       'Cancelled',
     );
+  });
+  test('retarget seed payload includes parentCampaignId and triggerEvent for lineage', () {
+    final seed = buildRetargetSeedPayload(
+      campaignId: 42,
+      campaignName: 'Follow-up 42',
+      contactGroupId: 99,
+      retargetContactIds: [12, 5, 19],
+    );
+    expect(seed['parentCampaignId'], 42);
+    expect(seed['triggerEvent'], 'ManualRetarget');
+    expect(seed['contactGroupId'], 99);
+    expect(seed['retargetContactIds'], [5, 12, 19]);
   });
 }
