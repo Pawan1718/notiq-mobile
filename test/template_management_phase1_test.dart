@@ -38,4 +38,40 @@ void main() {
     expect(readMetaComponents('{}'), isEmpty);
     expect(readMetaComponents('[{"type":"BODY","text":"Hello"}]').single['text'], 'Hello');
   });
+  test('Meta mutation response requires matching provider and template id', () {
+    final row = {'id': 7, 'providerSettingId': 8};
+    expect(parseMetaMutationResult(row, 8, templateId: 7), row);
+    expect(() => parseMetaMutationResult(row, 9, templateId: 7), throwsFormatException);
+    expect(() => parseMetaMutationResult(row, 8, templateId: 6), throwsFormatException);
+    expect(() => parseMetaMutationResult(null, 8), throwsFormatException);
+  });
+
+  test('Meta sync summary requires scoped, non-negative integer counts', () {
+    final result = {
+      'providerSettingId': 8,
+      'createdCount': 2,
+      'updatedCount': 1,
+      'removedCount': 0,
+    };
+    expect(metaSyncSummary(result, 8),
+        'Meta sync complete: 2 created, 1 updated, 0 removed.');
+    expect(() => metaSyncSummary(result, 9), throwsFormatException);
+    expect(() => metaSyncSummary({...result, 'createdCount': -1}, 8), throwsFormatException);
+    expect(() => metaSyncSummary({...result, 'removedCount': '0'}, 8), throwsFormatException);
+  });
+
+  test('native deletion excludes authentication, Flow and missing components', () {
+    final standard = {
+      'category': 'UTILITY',
+      'componentsJson': '[{"type":"BODY","text":"Hello"}]',
+    };
+    expect(isStandardMetaTemplate(standard), isTrue);
+    expect(isStandardMetaTemplate({...standard, 'category': 'AUTHENTICATION'}), isFalse);
+    expect(isStandardMetaTemplate({'category': 'UTILITY'}), isFalse);
+    expect(isStandardMetaTemplate({
+      ...standard,
+      'componentsJson': '[{"type":"BUTTONS","buttons":[{"type":"FLOW"}]}]',
+    }), isFalse);
+  });
+
 }
