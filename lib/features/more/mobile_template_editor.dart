@@ -41,7 +41,10 @@ String? templateDraftError(String name, String language, String body,
   if (!RegExp(r'^[a-z]{2,3}(_[A-Z]{2})?$').hasMatch(language)) return 'Invalid language code.';
   if (body.trim().isEmpty || body.length > 1024) return 'Body is required (max 1024 characters).';
   final vars = templateVariables(body);
-  if (body.contains('{{') && vars.isEmpty) return 'Invalid variable format.';
+  final stripped = body.replaceAll(variablePattern, '');
+  if (stripped.contains('{{') || stripped.contains('}}')) {
+    return 'Use valid positional placeholders such as {{1}}, {{2}}.';
+  }
   for (var i=0; i<vars.length; i++) {
     if (vars[i] != (i+1).toString()) return 'Body variables must start at {{1}} and be sequential.';
     if ((samples[vars[i]] ?? '').trim().isEmpty) return 'Provide all variable examples.';
@@ -103,6 +106,10 @@ List<Map<String,dynamic>> parseEditComponents(Object? raw) {
 
 bool canEditOnMobile(Map<String,dynamic> row) {
   if (!['MARKETING','UTILITY'].contains(row['category'])) return false;
+  // Existing defaults must not be dropped by a partial mobile edit.
+  final defaults = row['personalizationDefaults'];
+  if (defaults is Map && defaults.isNotEmpty) return false;
+  if (defaults is String && defaults.trim().isNotEmpty && defaults.trim() != '{}') return false;
   final components = parseEditComponents(row['componentsJson']);
   if (components.isEmpty || components.where((c)=>c['type']=='BODY').length != 1) return false;
   for (final c in components) {
