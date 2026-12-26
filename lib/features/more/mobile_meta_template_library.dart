@@ -73,11 +73,12 @@ class _LibraryState extends ConsumerState<MobileMetaTemplateLibrary> {
   final cursors=<String?>[null];
   TemplateLibraryResult? page;
   bool busy=false;
+  int _requestVersion=0;
   String? error;
   final values=<String,Map<int,String>>{};
   @override void initState(){super.initState();load();}
   Future<void> load() async {
-    if(busy) return;
+    final requestId=++_requestVersion;
     final epoch=ref.read(sessionEpochProvider);
     setState((){busy=true;error=null;page=null;});
     try {
@@ -87,14 +88,14 @@ class _LibraryState extends ConsumerState<MobileMetaTemplateLibrary> {
       });
       final res=await ref.read(apiClientProvider).get<TemplateLibraryResult>(
         uri.toString(),TemplateLibraryResult.parse);
-      if(mounted && ref.read(sessionEpochProvider)==epoch) {
+      if(mounted && _requestVersion==requestId && ref.read(sessionEpochProvider)==epoch) {
         setState(()=>page=res.data??(throw const FormatException('Missing library page')));
       }
     } catch(e) {
       if(mounted && ref.read(sessionEpochProvider)==epoch) {
         setState(()=>error=e is ApiFailure?e.message:'Could not load Meta library.');
       }
-    } finally {if(mounted)setState(()=>busy=false);}
+    } finally {if(mounted && _requestVersion==requestId)setState(()=>busy=false);}
   }
   void reset() {cursors..clear()..add(null);values.clear();load();}
   Future<void> add(Map<String,dynamic> entry) async {
@@ -121,6 +122,7 @@ class _LibraryState extends ConsumerState<MobileMetaTemplateLibrary> {
       }
       if(!mounted || ref.read(sessionEpochProvider)!=epoch)return;
       widget.onAdded();
+      // The backend is authoritative for whether a library entry is already present.
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content:Text(response.message.isEmpty?'Added to Meta. Sync My Templates to confirm status.':response.message)));
       cursors..clear()..add(null);
@@ -131,7 +133,7 @@ class _LibraryState extends ConsumerState<MobileMetaTemplateLibrary> {
           'Add was not confirmed. Sync My Templates before trying again.');
       }
     } finally {if(mounted)setState(()=>busy=false);}
-    if(mounted)load();
+    if(mounted && ref.read(sessionEpochProvider)==epoch)load();
   }
   @override Widget build(BuildContext context) {
     final filtered=(page?.items??[]).where((e)=>e['category']==category &&
