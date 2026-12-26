@@ -5,6 +5,7 @@ import '../api/api_client.dart';
 import '../api/api_response.dart';
 import 'auth_models.dart';
 import 'secure_session_store.dart';
+import '../notifications/push_service.dart';
 
 enum SessionEndReason { expired, unauthorized, invalid, signedOut }
 final sessionEndReasonProvider = StateProvider<SessionEndReason?>((ref) => null);
@@ -201,6 +202,7 @@ class AuthController extends AsyncNotifier<bool> {
     finally { _busy = false; state = const AsyncData(false); }
   }
   Future<void> logout() async {
+    try { await ref.read(pushServiceProvider).unregister(); } catch (_) {}
     // Revoke server-side first when reachable; local sign-out always wins.
     String? token;
     try { token = await ref.read(sessionStoreProvider).readRefreshToken(); }
