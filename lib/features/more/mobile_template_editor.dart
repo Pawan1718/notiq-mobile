@@ -286,13 +286,20 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
         if(['IMAGE','VIDEO','DOCUMENT'].contains(headerFormat)) ...[
           OutlinedButton.icon(
             onPressed:busy?null:() async {
+              final epoch=ref.read(sessionEpochProvider);
+              final expectedFormat=headerFormat;
               setState(()=>busy=true);
               try {
                 final uploaded=await selectAndUploadTemplateSample(
-                  ref.read(apiClientProvider),widget.providerId,headerFormat);
-                if(mounted && uploaded!=null)setState((){sampleMedia=uploaded;error=null;});
+                  ref.read(apiClientProvider),widget.providerId,expectedFormat);
+                if(mounted && ref.read(sessionEpochProvider)==epoch &&
+                    headerFormat==expectedFormat && uploaded!=null) {
+                  setState((){sampleMedia=uploaded;error=null;});
+                }
               } catch(e) {
-                if(mounted)setState(()=>error=e is ApiFailure?e.message:'Sample upload failed.');
+                if(mounted && ref.read(sessionEpochProvider)==epoch) {
+                  setState(()=>error=e is ApiFailure?e.message:'Sample upload failed.');
+                }
               } finally {if(mounted)setState(()=>busy=false);}
             },icon:const Icon(Icons.upload_file),
             label:Text(sampleMedia==null?'Upload '+headerFormat.toLowerCase()+' sample':'Replace sample')),
