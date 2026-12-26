@@ -67,18 +67,30 @@ bool canEditOnMobile(Map<String,dynamic> row) {
   if (components.isEmpty || components.where((c)=>c['type']=='BODY').length != 1) return false;
   for (final c in components) {
     switch (c['type']) {
-      case 'BODY': if (c['text'] is! String) return false;
+      case 'BODY':
+        if (!c.keys.every((k) => ['type','text','example'].contains(k))) return false;
+        if (c['example'] is Map && (c['example'] as Map).keys.any((k)=>k!='body_text')) return false;
+        if (c['text'] is! String) return false;
+        break;
       case 'HEADER':
+        if (!c.keys.every((k)=>['type','format','text'].contains(k))) return false;
         if (c['format']!='TEXT' || c['text'] is! String || (c['text'] as String).contains('{{')) return false;
-      case 'FOOTER': if (c['text'] is! String) return false;
+        break;
+      case 'FOOTER':
+        if (!c.keys.every((k)=>['type','text'].contains(k))) return false;
+        if (c['text'] is! String) return false;
+        break;
       case 'BUTTONS':
+        if (!c.keys.every((k)=>['type','buttons'].contains(k))) return false;
         final b = c['buttons'];
         if (b is! List || b.isEmpty || b.length>3 || b.any((x)=>x is! Map)) return false;
         final kinds = b.map((x)=>(x as Map)['type']).toList();
         if (!kinds.every((x)=>x=='QUICK_REPLY') &&
            !(b.length==1 && ['URL','PHONE_NUMBER'].contains(kinds.first))) return false;
+        if (b.any((x)=>(x as Map).keys.any((k)=>!['type','text','url','phone_number'].contains(k)))) return false;
         if (kinds.first=='URL' && (b.first['url'] is! String ||
             (b.first['url'] as String).contains('{{'))) return false;
+        break;
       default: return false;
     }
   }
@@ -121,8 +133,11 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
                 }
               }
             }
+            break;
           case 'HEADER': header.text=c['text']?.toString()??'';
+            break;
           case 'FOOTER': footer.text=c['text']?.toString()??'';
+            break;
           case 'BUTTONS':
             final buttons=c['buttons'];
             if(buttons is List && buttons.isNotEmpty) {
@@ -137,6 +152,7 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
                 buttonTarget.text=(buttonType=='URL'?b['url']:b['phone_number'])?.toString()??'';
               }
             }
+            break;
         }
       }
     }
