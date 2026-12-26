@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_response.dart';
 import '../../core/auth/auth_controller.dart';
-import '../inbox/approved_template_repository.dart' show positiveId;
+import '../inbox/approved_template_repository.dart' show positiveId, approvedTextTemplatesProvider;
 import '../inbox/widgets/template_composer_sheet.dart' show openTemplatesOnWeb;
 import 'readonly_catalog_repository.dart';
 
@@ -111,6 +111,44 @@ final metaCatalogPageProvider = FutureProvider.autoDispose
   return response.data ?? (throw const FormatException('Missing template page'));
 });
 
+// Validate mutation identities before showing a successful operation.
+Map<String, dynamic> parseMetaMutationResult(
+  Object? value, int providerId, {int? templateId}
+) {
+  if (value is! Map || positiveId(value['providerSettingId']) != providerId ||
+      (templateId != null && positiveId(value['id']) != templateId)) {
+    throw const FormatException('Unexpected Meta template response');
+  }
+  return Map<String, dynamic>.from(value);
+}
+
+String metaSyncSummary(Object? value, int providerId) {
+  final result = parseMetaMutationResult(value, providerId);
+  for (final field in ['createdCount', 'updatedCount', 'removedCount']) {
+    final count = result[field];
+    if (count is! int || count < 0) {
+      throw const FormatException('Invalid Meta sync count');
+    }
+  }
+  return 'Meta sync complete: ${result['createdCount']} created, '
+      '${result['updatedCount']} updated, ${result['removedCount']} removed.';
+}
+
+bool isStandardMetaTemplate(Map<String, dynamic> row) {
+  final category = row['category']?.toString().toUpperCase();
+  if (category != 'MARKETING' && category != 'UTILITY') return false;
+  final remote = readMetaComponents(row['componentsJson']);
+  final semantic = readMetaComponents(row['notiqComponentsJson']);
+  final components = [...remote, ...semantic];
+  if (components.isEmpty) return false;
+  return !components.any((component) =>
+      component['type']?.toString().toUpperCase() == 'FLOW' ||
+      (component['buttons'] is List &&
+          (component['buttons'] as List).whereType<Map>().any(
+            (button) => button['type']?.toString().toUpperCase() == 'FLOW',
+          )));
+}
+
 class TemplateCatalogPage extends ConsumerStatefulWidget {
   const TemplateCatalogPage({super.key});
 
@@ -125,6 +163,7 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
   String _query = '', _channel = 'All', _status = 'All', _category = 'All';
   int _page = 1;
   int? _providerId;
+  bool _mutationBusy = false;
 
   @override
   void dispose() {
@@ -148,6 +187,98 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
       ref.invalidate(metaCatalogPageProvider);
     } else {
       ref.invalidate(templateCatalogProvider);
+    }
+  }
+
+  Future<void> _performMetaAction(
+    String action, int providerId, {Map<String, dynamic>? template}
+  ) async {
+    if (_mutationBusy || providerId <= 0 || !_meta) return;
+    final id = template == null ? null : positiveId(template['id']);
+    if (action != 'sync' &&
+        (template == null || id == null ||
+            positiveId(template['providerSettingId']) != providerId)) {
+      return;
+    }
+    if (!const ['sync', 'refresh', 'delete'].contains(action)) return;
+    if (action == 'delete' && !isStandardMetaTemplate(template!)) return;
+    final epoch = ref.read(sessionEpochProvider);
+    setState(() => _mutationBusy = true);
+    try {
+      if (action == 'delete') {
+        final selectedTemplate = template!;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Delete Meta template?'),
+            content: Text(
+              'Delete "${selectedTemplate['name']}" (${selectedTemplate['language']}) from Meta? '
+              'It will no longer be available for sending once deleted.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true) return;
+      }
+      if (!mounted || ref.read(sessionEpochProvider) != epoch) return;
+
+      const path = '/api/communication/whatsapp/meta-templates';
+      final api = ref.read(apiClientProvider);
+      String message;
+      if (action == 'sync') {
+        final response = await api.post<String>(
+          '$path/sync', {'providerSettingId': providerId},
+          (value) => metaSyncSummary(value, providerId),
+        );
+        message = response.data ??
+            (throw const FormatException('Missing Meta sync response'));
+      } else if (action == 'refresh') {
+        final response = await api.post<Map<String, dynamic>>(
+          '$path/$id/refresh', <String, dynamic>{},
+          (value) => parseMetaMutationResult(value, providerId, templateId: id),
+        );
+        if (response.data == null) {
+          throw const FormatException('Missing refreshed template');
+        }
+        message = 'Template status refreshed from Meta.';
+      } else {
+        final response = await api.mutate<bool>(
+          '$path/$id', 'DELETE', (value) => value == true,
+        );
+        if (response.data != true) {
+          throw const FormatException('Deletion was not confirmed');
+        }
+        message = 'Meta template deleted.';
+      }
+
+      if (!mounted || ref.read(sessionEpochProvider) != epoch) return;
+      ref.invalidate(metaCatalogPageProvider);
+      ref.invalidate(templateCatalogProvider);
+      ref.invalidate(approvedTextTemplatesProvider(providerId));
+      if (action == 'delete') setState(() => _page = 1);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } catch (error) {
+      if (!mounted || ref.read(sessionEpochProvider) != epoch) return;
+      // A timeout is not proof that a mutation did not commit server-side.
+      // Refresh the catalog rather than automatically retrying a write.
+      ref.invalidate(metaCatalogPageProvider);
+      ref.invalidate(templateCatalogProvider);
+      ref.invalidate(approvedTextTemplatesProvider(providerId));
+      final message = error is ApiFailure
+          ? error.message
+          : 'Could not confirm the Meta operation. Check the refreshed list.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _mutationBusy = false);
     }
   }
 
@@ -201,7 +332,25 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
                 title: Text((item['name'] ?? 'Template').toString(),
                     maxLines: 2, overflow: TextOverflow.ellipsis),
                 subtitle: Text(detail),
-                trailing: const Icon(Icons.chevron_right_rounded),
+                trailing: meta
+                    ? PopupMenuButton<String>(
+                        enabled: !_mutationBusy &&
+                            positiveId(item['id']) != null &&
+                            positiveId(item['providerSettingId']) != null,
+                        tooltip: 'Template actions',
+                        onSelected: (action) {
+                          final providerId = positiveId(item['providerSettingId']);
+                          if (providerId != null) {
+                            _performMetaAction(action, providerId, template: item);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(value: 'refresh', child: Text('Refresh status')),
+                          if (isStandardMetaTemplate(item))
+                            const PopupMenuItem(value: 'delete', child: Text('Delete template')),
+                        ],
+                      )
+                    : const Icon(Icons.chevron_right_rounded),
                 onTap: () => _preview(item, meta),
               ),
             );
@@ -240,6 +389,7 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
               _detail('Approval', item['status']),
               _detail('Language', item['language']),
               _detail('Category', item['category']),
+              _detail('Last synced', item['lastSyncedAtUtc']),
               if (item['isSendCompatible'] == false)
                 _detail('Send compatibility', item['sendCompatibilityMessage'] ?? 'Requires setup'),
               if (blocks.isEmpty) const Text('Preview unavailable'),
@@ -308,9 +458,22 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
               child: Text((providers.firstWhere((row) => positiveId(row['id']) == id)['displayName'] ?? 'WhatsApp $id').toString(),
                   overflow: TextOverflow.ellipsis),
             )).toList(),
-            onChanged: (id) => setState(() { _providerId = id; _page = 1; }),
+            onChanged: _mutationBusy ? null : (id) => setState(() { _providerId = id; _page = 1; }),
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _mutationBusy
+                  ? null : () => _performMetaAction('sync', selected),
+              icon: const Icon(Icons.sync),
+              label: const Text('Sync from Meta'),
+            ),
+          ),
+        ),
+        if (_mutationBusy) const LinearProgressIndicator(),
         Expanded(child: result.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => _error(error, () => ref.invalidate(metaCatalogPageProvider(query))),
@@ -336,10 +499,10 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
             child: Column(children: [
               Row(children: [
                 Expanded(child: ChoiceChip(label: const Text('General'), selected: !_meta,
-                  onSelected: (selected) { if (selected && _meta) _changeSource(false); })),
+                  onSelected: (selected) { if (!_mutationBusy && selected && _meta) _changeSource(false); })),
                 const SizedBox(width: 8),
                 Expanded(child: ChoiceChip(label: const Text('Meta WhatsApp'), selected: _meta,
-                  onSelected: (selected) { if (selected && !_meta) _changeSource(true); })),
+                  onSelected: (selected) { if (!_mutationBusy && selected && !_meta) _changeSource(true); })),
               ]),
               const SizedBox(height: 8),
               TextField(
