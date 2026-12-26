@@ -3,11 +3,13 @@ description: Official Notiq mobile tenant application.
 publish_to: none
 version: 0.1.0+1
 environment:
-  sdk: '>=3.4.0 <4.0.0'
+  sdk: '>=3.6.0 <4.0.0'
 dependencies:
   flutter:
     sdk: flutter
   flutter_riverpod: ^2.6.1
+  firebase_core: ^4.15.2
+  firebase_messaging: ^16.4.3
   dio: ^5.7.0
   signalr_netcore: ^1.4.4
   flutter_secure_storage: ^9.2.4
