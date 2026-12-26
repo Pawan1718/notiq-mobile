@@ -24,60 +24,208 @@ bool readyCloudProvider(Map<String, dynamic> value) =>
 
 bool hasTemplateVariables(String value) => value.contains('{{') || value.contains('}}');
 
+List<String> extractTemplatePlaceholders(String text) {
+  final matches = RegExp(r'\{\{(\d+)\}\}').allMatches(text);
+  final seen = <String>{};
+  final result = <String>[];
+  for (final m in matches) {
+    final key = m.group(1)!;
+    if (seen.add(key)) result.add(key);
+  }
+  return result;
+}
+
+String resolveTemplateText(String text, Map<String, String> values) {
+  return text.replaceAllMapped(RegExp(r'\{\{(\d+)\}\}'), (m) {
+    final key = m.group(1)!;
+    final val = values[key]?.trim() ?? '';
+    return val.isEmpty ? '{{$key}}' : val;
+  });
+}
+
+class TemplateButtonInfo {
+  const TemplateButtonInfo({
+    required this.type,
+    required this.text,
+    this.url,
+    this.phoneNumber,
+    this.urlPlaceholders = const [],
+  });
+
+  final String type; // QUICK_REPLY, URL, PHONE_NUMBER, FLOW, etc.
+  final String text;
+  final String? url;
+  final String? phoneNumber;
+  final List<String> urlPlaceholders;
+}
+
 class ApprovedTextTemplate {
-  const ApprovedTextTemplate({required this.id, required this.name,
-    required this.language, required this.body, required this.category,
-    required this.header, required this.footer});
+  const ApprovedTextTemplate({
+    required this.id,
+    required this.name,
+    required this.language,
+    required this.body,
+    required this.category,
+    required this.header,
+    required this.footer,
+    this.headerFormat = 'NONE',
+    this.headerPlaceholders = const [],
+    this.bodyPlaceholders = const [],
+    this.buttons = const [],
+    this.isSupportedOnMobile = true,
+    this.unsupportedReason,
+  });
+
   final int id;
   final String name, language, body, category, header, footer;
+  final String headerFormat; // NONE, TEXT, IMAGE, VIDEO, DOCUMENT
+  final List<String> headerPlaceholders;
+  final List<String> bodyPlaceholders;
+  final List<TemplateButtonInfo> buttons;
+  final bool isSupportedOnMobile;
+  final String? unsupportedReason;
 
-  // Fail closed for unsupported components, variables, dynamic buttons,
-  // authentication, flows and media headers. Web handles those variants.
+  bool get requiresHeaderMedia =>
+      const ['IMAGE', 'VIDEO', 'DOCUMENT'].contains(headerFormat);
+
+  List<String> get allPlaceholders {
+    final seen = <String>{};
+    final all = <String>[];
+    for (final k in headerPlaceholders) {
+      if (seen.add(k)) all.add(k);
+    }
+    for (final k in bodyPlaceholders) {
+      if (seen.add(k)) all.add(k);
+    }
+    for (final b in buttons) {
+      for (final k in b.urlPlaceholders) {
+        if (seen.add(k)) all.add(k);
+      }
+    }
+    return all;
+  }
+
+  // Fail closed for unapproved, stale (>24h), or out-of-scope (AUTHENTICATION / FLOW) templates.
   static ApprovedTextTemplate? parse(Map<String, dynamic> raw, int providerId,
       {DateTime? now}) {
     final id = positiveId(raw['id']);
     final synced = DateTime.tryParse('${raw['lastSyncedAtUtc']}');
     final time = (now ?? DateTime.now()).toUtc();
     final category = raw['category']?.toString().toUpperCase() ?? '';
-    if (id == null || positiveId(raw['providerSettingId']) != providerId ||
+    if (id == null ||
+        positiveId(raw['providerSettingId']) != providerId ||
         raw['status']?.toString().toUpperCase() != 'APPROVED' ||
-        raw['isSendCompatible'] != true || synced == null ||
+        raw['isSendCompatible'] != true ||
+        synced == null ||
         time.difference(synced.toUtc()) > const Duration(hours: 24) ||
-        synced.toUtc().difference(time) > const Duration(minutes: 5) ||
-        !const ['UTILITY', 'MARKETING'].contains(category)) return null;
+        synced.toUtc().difference(time) > const Duration(minutes: 5)) {
+      return null;
+    }
+
+    if (category == 'AUTHENTICATION') {
+      return ApprovedTextTemplate(
+        id: id,
+        name: raw['name']?.toString() ?? '',
+        language: raw['language']?.toString() ?? '',
+        category: category,
+        body: 'Authentication template (one-time passcode)',
+        header: '',
+        footer: '',
+        isSupportedOnMobile: false,
+        unsupportedReason: 'Authentication templates must be sent from Notiq Web.',
+      );
+    }
+
+    if (!const ['UTILITY', 'MARKETING'].contains(category)) return null;
+
     try {
       final bodies = <String>[];
-      var header = '', footer = '';
+      var header = '', footer = '', headerFormat = 'NONE';
+      final buttons = <TemplateButtonInfo>[];
+      var hasFlowButton = false;
+
       final remote = jsonDecode(raw['componentsJson'] as String);
-      final local = jsonDecode((raw['notiqComponentsJson'] ?? '[]') as String);
-      if (remote is! List || local is! List || remote.isEmpty) return null;
-      for (final components in [remote, local]) {
-        for (final item in components) {
-          if (item is! Map) return null;
-          final type = item['type']?.toString().toUpperCase();
-          final text = item['text']?.toString() ?? '';
-          if (hasTemplateVariables(text)) return null;
-          switch (type) {
-            case 'BODY':
-              if (identical(components, remote)) bodies.add(text);
-              break;
-            case 'HEADER':
-              if (item['format']?.toString().toUpperCase() != 'TEXT') return null;
-              if (identical(components, remote)) header = text;
-              break;
-            case 'FOOTER':
-              if (identical(components, remote)) footer = text;
-              break;
-            default:
+      if (remote is! List || remote.isEmpty) return null;
+
+      for (final item in remote) {
+        if (item is! Map) return null;
+        final type = item['type']?.toString().toUpperCase();
+        final text = item['text']?.toString() ?? '';
+        switch (type) {
+          case 'BODY':
+            bodies.add(text);
+            break;
+          case 'HEADER':
+            final fmt = item['format']?.toString().toUpperCase() ?? 'TEXT';
+            if (!const ['TEXT', 'IMAGE', 'VIDEO', 'DOCUMENT'].contains(fmt)) {
               return null;
-          }
+            }
+            headerFormat = fmt;
+            if (fmt == 'TEXT') header = text;
+            break;
+          case 'FOOTER':
+            footer = text;
+            break;
+          case 'BUTTONS':
+            final rawButtons = item['buttons'];
+            if (rawButtons is List) {
+              for (final b in rawButtons) {
+                if (b is! Map) continue;
+                final bType = b['type']?.toString().toUpperCase() ?? '';
+                if (bType == 'FLOW') hasFlowButton = true;
+                final bUrl = b['url']?.toString();
+                buttons.add(TemplateButtonInfo(
+                  type: bType,
+                  text: b['text']?.toString() ?? '',
+                  url: bUrl,
+                  phoneNumber: b['phone_number']?.toString(),
+                  urlPlaceholders:
+                      bUrl != null ? extractTemplatePlaceholders(bUrl) : const [],
+                ));
+              }
+            }
+            break;
+          default:
+            return null;
         }
       }
+
       if (bodies.length != 1 || bodies.single.trim().isEmpty) return null;
-      return ApprovedTextTemplate(id: id, name: raw['name']?.toString() ?? '',
-        language: raw['language']?.toString() ?? '', category: category,
-        body: bodies.single, header: header, footer: footer);
-    } catch (_) { return null; }
+      final body = bodies.single;
+
+      if (hasFlowButton) {
+        return ApprovedTextTemplate(
+          id: id,
+          name: raw['name']?.toString() ?? '',
+          language: raw['language']?.toString() ?? '',
+          category: category,
+          body: body,
+          header: header,
+          footer: footer,
+          headerFormat: headerFormat,
+          buttons: buttons,
+          isSupportedOnMobile: false,
+          unsupportedReason: 'WhatsApp Flow templates must be sent from Notiq Web.',
+        );
+      }
+
+      return ApprovedTextTemplate(
+        id: id,
+        name: raw['name']?.toString() ?? '',
+        language: raw['language']?.toString() ?? '',
+        category: category,
+        body: body,
+        header: header,
+        footer: footer,
+        headerFormat: headerFormat,
+        headerPlaceholders: extractTemplatePlaceholders(header),
+        bodyPlaceholders: extractTemplatePlaceholders(body),
+        buttons: buttons,
+        isSupportedOnMobile: true,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 }
 
@@ -114,6 +262,9 @@ class ApprovedTemplateRepository {
   }
 
   Future<int> prepare(ApprovedTextTemplate template) async {
+    if (!template.isSupportedOnMobile) {
+      throw StateError(template.unsupportedReason ?? 'Template not supported on mobile');
+    }
     final result = await api.mutate<Map<String, dynamic>>(
       '$_metaPath/${template.id}/prepare-send', 'POST',
       (raw) => Map<String, dynamic>.from(raw as Map),
@@ -121,25 +272,71 @@ class ApprovedTemplateRepository {
     final data = result.data;
     final bridgeId = positiveId(data?['communicationTemplateId']);
     final body = data?['body']?.toString() ?? '';
-    if (data == null || bridgeId == null || positiveId(data['metaTemplateId']) != template.id ||
-        data['requiresHeaderMedia'] != false || !const ['', 'TEXT'].contains(
-          data['headerFormat']?.toString().toUpperCase() ?? '') ||
-        body.trim() != template.body.trim() || hasTemplateVariables(body)) {
-      throw StateError('Template changed or needs unsupported inputs');
+    final serverHeaderFmt = data?['headerFormat']?.toString().toUpperCase() ?? 'NONE';
+    final expectedFmt = template.headerFormat == 'NONE' ? '' : template.headerFormat;
+    if (data == null ||
+        bridgeId == null ||
+        positiveId(data['metaTemplateId']) != template.id ||
+        body.trim() != template.body.trim() ||
+        (serverHeaderFmt != expectedFmt &&
+            !(serverHeaderFmt == 'NONE' && expectedFmt.isEmpty) &&
+            !(serverHeaderFmt.isEmpty && expectedFmt.isEmpty))) {
+      throw StateError('Template changed on server. Refresh and try again.');
     }
     return bridgeId;
   }
 
-  Future<int> queue({required int providerId, required int templateId,
-      required ApprovedTextTemplate template, required ContactDetail contact}) async {
-    if (!contact.active || !contact.whatsappAllowed ||
-        !validWhatsAppAddress(contact.whatsapp)) throw StateError('Recipient not eligible');
+  Future<int> queue({
+    required int providerId,
+    required int templateId,
+    required ApprovedTextTemplate template,
+    required ContactDetail contact,
+    Map<String, String> tokens = const {},
+    String? headerMediaUrl,
+  }) async {
+    if (!template.isSupportedOnMobile) {
+      throw StateError(template.unsupportedReason ?? 'Template not supported on mobile');
+    }
+    if (!contact.active ||
+        !contact.whatsappAllowed ||
+        !validWhatsAppAddress(contact.whatsapp)) {
+      throw StateError('Recipient not eligible');
+    }
+    for (final key in template.headerPlaceholders) {
+      if ((tokens['header_$key']?.trim() ?? tokens[key]?.trim() ?? '').isEmpty) {
+        throw StateError('Missing required header variable {{$key}}');
+      }
+    }
+    for (final key in template.bodyPlaceholders) {
+      if ((tokens[key]?.trim() ?? '').isEmpty) {
+        throw StateError('Missing required body variable {{$key}}');
+      }
+    }
+    for (final b in template.buttons) {
+      for (final key in b.urlPlaceholders) {
+        if ((tokens['url_$key']?.trim() ?? tokens[key]?.trim() ?? '').isEmpty) {
+          throw StateError('Missing required button URL variable {{$key}}');
+        }
+      }
+    }
+    if (template.requiresHeaderMedia && (headerMediaUrl?.trim() ?? '').isEmpty) {
+      throw StateError('Header ${template.headerFormat.toLowerCase()} is required');
+    }
+    final resolvedBody = resolveTemplateText(template.body, tokens);
     final result = await api.post<Map<String, dynamic>>('/api/communication/queue', {
-      'channel': InboxChannel.whatsapp, 'providerSettingId': providerId,
-      'templateId': templateId, 'recipientName': contact.name,
-      'recipientAddress': contact.whatsapp.trim(), 'subject': '', 'body': template.body,
-      'hasAttachment': false, 'entityName': 'Contact', 'entityId': contact.id,
-      'tokens': <String, String>{},
+      'channel': InboxChannel.whatsapp,
+      'providerSettingId': providerId,
+      'templateId': templateId,
+      'recipientName': contact.name,
+      'recipientAddress': contact.whatsapp.trim(),
+      'subject': '',
+      'body': resolvedBody,
+      'hasAttachment': template.requiresHeaderMedia,
+      if (template.requiresHeaderMedia && headerMediaUrl != null)
+        'attachmentUrl': headerMediaUrl.trim(),
+      'entityName': 'Contact',
+      'entityId': contact.id,
+      'tokens': tokens,
     }, (raw) => Map<String, dynamic>.from(raw as Map));
     final id = positiveId(result.data?['id']);
     if (id == null) throw const FormatException('Queue response not confirmed');

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../inbox/widgets/template_composer_sheet.dart';
 import 'readonly_catalog_repository.dart';
 
 String _channel(Object? value) {
@@ -69,6 +70,11 @@ class TemplateCatalogPage extends ConsumerWidget {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Templates'), actions: [
+        TextButton.icon(
+          onPressed: openTemplatesOnWeb,
+          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+          label: const Text('Manage on Web'),
+        ),
         IconButton(
           tooltip: 'Refresh templates',
           onPressed: () => ref.invalidate(templateCatalogProvider),

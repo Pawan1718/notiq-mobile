@@ -8,6 +8,7 @@ import '../more/readonly_catalog_repository.dart';
 import 'approved_template_repository.dart';
 import 'inbox_models.dart';
 import 'inbox_repository.dart';
+import 'widgets/template_composer_sheet.dart';
 import 'inbox_sync_state.dart';
 
 class NewChatPage extends ConsumerStatefulWidget {
@@ -72,15 +73,14 @@ class _NewChatPageState extends ConsumerState<NewChatPage> {
           t.body == template.body && t.header == template.header && t.footer == template.footer &&
           t.language == template.language && t.category == template.category).firstOrNull;
       if (selected == null) throw StateError('Template changed');
-      final accepted = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
-        title: const Text('Queue approved template?'),
-        content: SingleChildScrollView(child: Text('${selected.name} · ${selected.language}\nTo: ${contact.name} · ${contact.whatsapp}\n\n${selected.header}\n${selected.body}\n${selected.footer}')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Queue message')),
-        ],
-      ));
-      if (!mounted || accepted != true) return;
+      final input = await showDialog<TemplateSendInput>(
+        context: context,
+        builder: (dialog) => TemplateComposerSheet(
+          template: selected,
+          recipientLabel: '${contact.name} · ${contact.whatsapp}',
+        ),
+      );
+      if (!mounted || input == null) return;
       final bridge = await repo.prepare(selected);
       if (!mounted) return;
       final checked = await contacts.detail(contact.id);
@@ -89,7 +89,14 @@ class _NewChatPageState extends ConsumerState<NewChatPage> {
           normalizedWhatsAppAddress(contact.whatsapp)) throw StateError('Consent or recipient changed');
       if (!cache.beginTemplateAttempt(contact.id)) throw StateError('Previous request unconfirmed');
       started = true;
-      final id = await repo.queue(providerId: sender, templateId: bridge, template: selected, contact: checked);
+      final id = await repo.queue(
+        providerId: sender,
+        templateId: bridge,
+        template: selected,
+        contact: checked,
+        tokens: input.tokens,
+        headerMediaUrl: input.headerMediaUrl,
+      );
       confirmed = true;
       if (!mounted) return;
       setState(() => logId = id);
