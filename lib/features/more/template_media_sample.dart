@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../core/api/api_response.dart';
@@ -25,9 +26,10 @@ String? templateMediaMime(String filename, String format) {
 
 class TemplateMediaSample {
   const TemplateMediaSample({required this.handle, required this.name,
-    required this.mime, required this.size});
+    required this.mime, required this.size, required this.previewBytes});
   final String handle, name, mime;
   final int size;
+  final Uint8List? previewBytes;
 }
 
 Future<TemplateMediaSample?> selectAndUploadTemplateSample(
@@ -79,7 +81,8 @@ Future<TemplateMediaSample?> selectAndUploadTemplateSample(
     }
     return TemplateMediaSample(
       handle: (data['headerHandle'] as String).trim(),
-      name: file.name, mime: mime, size: file.size);
+      name: file.name, mime: mime, size: file.size,
+      previewBytes: format == 'IMAGE' ? file.bytes : null);
   } on DioException {
     throw const ApiFailure('Sample upload failed. Check the connection.');
   }
