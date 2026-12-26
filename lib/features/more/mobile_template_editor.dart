@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/api/api_response.dart';
+import 'template_media_sample.dart';
 
 final variablePattern = RegExp(r'\{\{([1-9][0-9]*)\}\}');
 List<String> templateVariables(String body) => variablePattern.allMatches(body)
@@ -11,7 +12,8 @@ List<String> templateVariables(String body) => variablePattern.allMatches(body)
 
 String? templateDraftError(String name, String language, String body,
     Map<String,String> samples, String header, String buttonType,
-    List<String> replies, String target, String label) {
+    List<String> replies, String target, String label,
+    {String headerFormat = 'NONE', String? headerHandle}) {
   if (!RegExp(r'^[a-z0-9_]{1,512}$').hasMatch(name)) return 'Use lowercase letters, digits and underscores in name.';
   if (!RegExp(r'^[a-z]{2,3}(_[A-Z]{2})?$').hasMatch(language)) return 'Invalid language code.';
   if (body.trim().isEmpty || body.length > 1024) return 'Body is required (max 1024 characters).';
@@ -21,7 +23,10 @@ String? templateDraftError(String name, String language, String body,
     if (vars[i] != (i+1).toString()) return 'Body variables must start at {{1}} and be sequential.';
     if ((samples[vars[i]] ?? '').trim().isEmpty) return 'Provide all variable examples.';
   }
-  if (header.length > 60 || header.contains('{{')) return 'Text header must be at most 60 characters, without variables.';
+  if (headerFormat == 'TEXT' && (header.trim().isEmpty || header.length > 60 || header.contains('{{')))
+    return 'Text header must be 1-60 characters without variables.';
+  if (['IMAGE','VIDEO','DOCUMENT'].contains(headerFormat) && (headerHandle?.trim().isEmpty ?? true))
+    return 'Upload the required Meta sample media before submitting.';
   if (buttonType == 'QUICK_REPLY' && (replies.isEmpty || replies.length > 3 ||
       replies.any((v) => v.trim().isEmpty || v.length > 25))) return 'Provide 1–3 valid quick replies.';
   if (buttonType == 'URL' && (label.trim().isEmpty || label.length > 25 ||
@@ -34,9 +39,11 @@ String? templateDraftError(String name, String language, String body,
 
 List<Map<String,dynamic>> templateDraftComponents(String body, String header, String footer,
     Map<String,String> samples, String buttonType, List<String> replies,
-    String label, String target) {
+    String label, String target, {String headerFormat = 'NONE', String? headerHandle}) {
   final result = <Map<String,dynamic>>[];
-  if (header.trim().isNotEmpty) result.add({'type':'HEADER','format':'TEXT','text':header.trim()});
+  if (headerFormat == 'TEXT') result.add({'type':'HEADER','format':'TEXT','text':header.trim()});
+  if (['IMAGE','VIDEO','DOCUMENT'].contains(headerFormat)) result.add({
+    'type':'HEADER','format':headerFormat,'headerExampleHandles':[headerHandle!]});
   final vars = templateVariables(body);
   result.add({'type':'BODY','text':body.trim(),
     if (vars.isNotEmpty) 'bodyExampleValues':[vars.map((v)=>samples[v]!.trim()).toList()]});
@@ -116,7 +123,8 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
     buttonLabel=TextEditingController(),buttonTarget=TextEditingController();
   final samples=<String,TextEditingController>{};
   final replies=<TextEditingController>[];
-  String category='UTILITY', buttonType='NONE';
+  String category='UTILITY', buttonType='NONE', headerFormat='NONE';
+  TemplateMediaSample? sampleMedia;
   bool busy=false;
   String? error;
   @override void initState() {
@@ -142,6 +150,7 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
             }
             break;
           case 'HEADER': header.text=c['text']?.toString()??'';
+            headerFormat='TEXT';
             break;
           case 'FOOTER': footer.text=c['text']?.toString()??'';
             break;
@@ -184,14 +193,16 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
     final sampleValues={for(final e in samples.entries)e.key:e.value.text};
     final problem=templateDraftError(name.text.trim(),language.text.trim(),body.text,
       sampleValues,header.text,buttonType,[for(final c in replies)c.text],
-      buttonTarget.text,buttonLabel.text);
+      buttonTarget.text,buttonLabel.text,
+      headerFormat:headerFormat,headerHandle:sampleMedia?.handle);
     if(problem!=null) {setState(()=>error=problem);return;}
     final epoch=ref.read(sessionEpochProvider);
     setState((){busy=true;error=null;});
     final payload=<String,dynamic>{
       'name':name.text.trim(),'language':language.text.trim(),'category':category,
       'components':templateDraftComponents(body.text,header.text,footer.text,sampleValues,
-        buttonType,[for(final c in replies)c.text],buttonLabel.text,buttonTarget.text),
+        buttonType,[for(final c in replies)c.text],buttonLabel.text,buttonTarget.text,
+        headerFormat:headerFormat,headerHandle:sampleMedia?.handle),
       'componentsJson':'[]',
     };
     try {
@@ -232,7 +243,25 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
         field(name,'Name',locked:widget.existing!=null),
         field(language,'Language (en_US)',locked:widget.existing!=null),
         select('Category',category,const ['UTILITY','MARKETING'],(v)=>category=v),
-        field(header,'Text header (optional; max 60)'),
+        select('Header',headerFormat,const ['NONE','TEXT','IMAGE','VIDEO','DOCUMENT'],(v){
+          headerFormat=v; sampleMedia=null;
+        }),
+        if(headerFormat=='TEXT') field(header,'Text header (max 60)'),
+        if(['IMAGE','VIDEO','DOCUMENT'].contains(headerFormat)) ...[
+          OutlinedButton.icon(
+            onPressed:busy?null:() async {
+              setState(()=>busy=true);
+              try {
+                final uploaded=await selectAndUploadTemplateSample(
+                  ref.read(apiClientProvider),widget.providerId,headerFormat);
+                if(mounted && uploaded!=null)setState((){sampleMedia=uploaded;error=null;});
+              } catch(e) {
+                if(mounted)setState(()=>error=e is ApiFailure?e.message:'Sample upload failed.');
+              } finally {if(mounted)setState(()=>busy=false);}
+            },icon:const Icon(Icons.upload_file),
+            label:Text(sampleMedia==null?'Upload '+headerFormat.toLowerCase()+' sample':'Replace sample')),
+          if(sampleMedia!=null) Text('Uploaded: '+sampleMedia!.name),
+        ],
         field(body,'Message body',lines:5),
         for(final v in variables) field(samples[v]!,'Example for {{'+v+'}}'),
         field(footer,'Footer (optional)'),
@@ -258,7 +287,10 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
         Text('Live preview',style:Theme.of(context).textTheme.titleMedium),
         Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(
           crossAxisAlignment:CrossAxisAlignment.start,children:[
-          if(header.text.isNotEmpty)Text(header.text,style:const TextStyle(fontWeight:FontWeight.bold)),
+          if(headerFormat=='TEXT' && header.text.isNotEmpty)
+            Text(header.text,style:const TextStyle(fontWeight:FontWeight.bold)),
+          if(['IMAGE','VIDEO','DOCUMENT'].contains(headerFormat))
+            Text(sampleMedia==null?headerFormat+' sample required':headerFormat+' sample: '+sampleMedia!.name),
           Text(preview.isEmpty?'Message preview':preview),
           if(footer.text.isNotEmpty)Text(footer.text,style:Theme.of(context).textTheme.bodySmall),
           if(buttonType!='NONE')Text(buttonType=='QUICK_REPLY'
@@ -268,7 +300,7 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
         FilledButton(onPressed:busy?null:save,child:Text(busy?'Submitting…':
           widget.existing==null?'Submit to Meta':'Update on Meta')),
         const SizedBox(height:12),
-        const Text('Meta approval is required. Advanced media headers and unsupported components stay on Web.'),
+        const Text('Meta approval is required. Unsupported dynamic/Flow structures stay read-only.'),
       ])),
     );
   }
