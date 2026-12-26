@@ -12,3 +12,6 @@ android/local.properties
 ios/Flutter/Generated.xcconfig
 ios/Flutter/flutter_export_environment.sh
 .env
+
+# Firebase Android config is supplied locally; do not commit environment-specific project config.
+/android/app/google-services.json
