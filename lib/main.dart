@@ -1,16 +1,19 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/api/api_config.dart';
 import 'core/auth/auth_controller.dart';
 import 'core/auth/biometric_lock.dart';
 import 'core/router/app_router.dart';
+import 'core/notifications/push_service.dart';
 import 'core/theme/notiq_theme.dart';
 import 'features/more/preferences_help_page.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ApiConfig.validate();
+  await Firebase.initializeApp();
   runApp(const ProviderScope(child: NotiqApp()));
 }
 
@@ -33,7 +36,10 @@ class _NotiqAppState extends ConsumerState<NotiqApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _initializeLock());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeLock();
+      unawaited(ref.read(pushServiceProvider).start());
+    });
   }
 
   Future<void> _initializeLock() async {
@@ -114,6 +120,11 @@ class _NotiqAppState extends ConsumerState<NotiqApp>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(authProvider, (previous, next) {
+      if (next.valueOrNull == true && previous?.valueOrNull != true) {
+        unawaited(ref.read(pushServiceProvider).register());
+      }
+    });
     final authenticated = ref.watch(authProvider).valueOrNull == true;
     return MaterialApp.router(
       key: ValueKey(ref.watch(sessionEpochProvider)),
