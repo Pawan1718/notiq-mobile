@@ -69,7 +69,14 @@ bool canEditOnMobile(Map<String,dynamic> row) {
     switch (c['type']) {
       case 'BODY':
         if (!c.keys.every((k) => ['type','text','example'].contains(k))) return false;
-        if (c['example'] is Map && (c['example'] as Map).keys.any((k)=>k!='body_text')) return false;
+        if (c.containsKey('example') && (c['example'] is! Map ||
+            (c['example'] as Map).keys.any((k)=>k!='body_text'))) return false;
+        if (c['example'] is Map) {
+          final sampleRows=(c['example'] as Map)['body_text'];
+          if (sampleRows is! List || sampleRows.length!=1 || sampleRows.first is! List) return false;
+          final expected=templateVariables(c['text']?.toString()??'');
+          if ((sampleRows.first as List).length!=expected.length) return false;
+        }
         if (c['text'] is! String) return false;
         break;
       case 'HEADER':
@@ -156,7 +163,7 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
         }
       }
     }
-    body.addListener(() => setState((){}));
+    body.addListener(() { if (mounted) setState((){}); });
   }
   @override void dispose() {
     for(final c in [name,language,body,header,footer,buttonLabel,buttonTarget,
