@@ -113,6 +113,9 @@ class CampaignRepository {
     return result.data!;
   }
 
+  Future<Map<String, dynamic>> syncMetaTemplates(int providerId) =>
+      request('/api/communication/whatsapp/meta-templates/sync', {'providerSettingId': providerId});
+
   Future<List<Map<String, dynamic>>> personalizationCatalog() =>
       lookup('/api/personalization/dynamic-fields/catalog');
 

@@ -1647,13 +1647,27 @@ class _ApprovedTemplatePicker extends StatefulWidget {
 class _ApprovedTemplatePickerState extends State<_ApprovedTemplatePicker> {
   final search = TextEditingController();
   int page = 1, generation = 0, totalPages = 1;
-  bool loading = true;
+  bool loading = true, syncing = false;
   String? error;
   List<Map<String,dynamic>> items = [];
   @override
   void initState() { super.initState(); load(); }
   @override
   void dispose() { search.dispose(); super.dispose(); }
+  Future<void> _syncMeta() async {
+    if (syncing) return;
+    setState(() { syncing = true; error = null; });
+    try {
+      await widget.repository.syncMetaTemplates(widget.providerId);
+      if (!mounted) return;
+      page = 1;
+      await load();
+    } catch (_) {
+      if (mounted) setState(() => error = 'Unable to sync templates with Meta.');
+    } finally {
+      if (mounted) setState(() => syncing = false);
+    }
+  }
   Future<void> load() async {
     final version = ++generation;
     setState(() { loading = true; error = null; items = []; });
@@ -1683,6 +1697,13 @@ class _ApprovedTemplatePickerState extends State<_ApprovedTemplatePicker> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
               Expanded(child: Text('Choose template', style: theme.textTheme.titleMedium)),
+              TextButton.icon(
+                onPressed: syncing || loading ? null : _syncMeta,
+                icon: syncing
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.sync, size: 18),
+                label: Text(syncing ? 'Syncing…' : 'Sync'),
+              ),
               IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
             ]),
             TextField(controller: search, textInputAction: TextInputAction.search,
