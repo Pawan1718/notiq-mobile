@@ -92,14 +92,15 @@ class _LibraryState extends ConsumerState<MobileMetaTemplateLibrary> {
         setState(()=>page=res.data??(throw const FormatException('Missing library page')));
       }
     } catch(e) {
-      if(mounted && ref.read(sessionEpochProvider)==epoch) {
+      if(mounted && _requestVersion==requestId && ref.read(sessionEpochProvider)==epoch) {
         setState(()=>error=e is ApiFailure?e.message:'Could not load Meta library.');
       }
     } finally {if(mounted && _requestVersion==requestId)setState(()=>busy=false);}
   }
   void reset() {cursors..clear()..add(null);values.clear();load();}
   Future<void> add(Map<String,dynamic> entry) async {
-    if(busy || entry['localTemplateId']!=null) return;
+    if(busy || entry['localTemplateId']!=null ||
+        !['UTILITY','AUTHENTICATION'].contains(entry['category'])) return;
     late final List<String> buttons;
     try {buttons=libraryButtonValues(entry,values[entry['id']]??{});}
     catch(e){setState(()=>error=e.toString().replaceFirst('FormatException: ',''));return;}
