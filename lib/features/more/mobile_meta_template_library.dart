@@ -116,7 +116,7 @@ class _LibraryState extends ConsumerState<MobileMetaTemplateLibrary> {
         'entryId':entry['id'],'buttonValues':buttons,
         if(cursors.last!=null)'after':cursors.last,
       },(raw)=>Map<String,dynamic>.from(raw as Map));
-      if(response.data==null || response.data!['metaId']?.toString().isEmpty!=false) {
+      if(response.data==null || (response.data!['metaId'] is! String || (response.data!['metaId'] as String).isEmpty)) {
         throw const FormatException('Meta did not confirm the add');
       }
       if(!mounted || ref.read(sessionEpochProvider)!=epoch)return;
@@ -175,7 +175,8 @@ class _LibraryState extends ConsumerState<MobileMetaTemplateLibrary> {
                   onChanged:(v)=>input[i]=v),
               const SizedBox(height:8),
               Align(alignment:Alignment.centerRight,child:FilledButton(
-                onPressed:busy || entry['localTemplateId']!=null?null:()=>add(entry),
+                onPressed:busy || entry['localTemplateId']!=null ||
+                  !['UTILITY','AUTHENTICATION'].contains(entry['category'])?null:()=>add(entry),
                 child:Text(entry['localTemplateId']!=null?'Already added':'Add to My Templates'))),
             ]))));
         })),
