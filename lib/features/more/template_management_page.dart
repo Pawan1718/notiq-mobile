@@ -8,6 +8,8 @@ import '../../core/auth/auth_controller.dart';
 import '../inbox/approved_template_repository.dart' show positiveId, approvedTextTemplatesProvider;
 import '../inbox/widgets/template_composer_sheet.dart' show openTemplatesOnWeb;
 import 'readonly_catalog_repository.dart';
+import 'mobile_template_editor.dart';
+import 'mobile_meta_template_library.dart';
 
 String templateChannel(Object? value) {
   switch (value.toString().toLowerCase()) {
@@ -160,6 +162,7 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
   static const _pageSize = 25;
   final _searchController = TextEditingController();
   bool _meta = false;
+  bool _library = false;
   String _query = '', _channel = 'All', _status = 'All', _category = 'All';
   int _page = 1;
   int? _providerId;
@@ -174,11 +177,34 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
   void _changeSource(bool meta) {
     setState(() {
       _meta = meta;
+      _library = false;
       _searchController.clear();
       _query = '';
       _status = 'All';
       _page = 1;
     });
+  }
+
+  void _invalidateTemplateViews(int providerId) {
+    ref.invalidate(metaCatalogPageProvider);
+    ref.invalidate(templateCatalogProvider);
+    ref.invalidate(approvedTextTemplatesProvider(providerId));
+  }
+
+  Future<void> _openEditor(int providerId, {Map<String, dynamic>? existing}) async {
+    if (_mutationBusy || existing != null && !canEditOnMobile(existing)) return;
+    final epoch = ref.read(sessionEpochProvider);
+    final saved = await Navigator.push<bool>(context, MaterialPageRoute(
+      builder: (_) => MobileTemplateEditor(providerId: providerId, existing: existing),
+    ));
+    if (!mounted || epoch != ref.read(sessionEpochProvider)) return;
+    if (saved == true) {
+      _invalidateTemplateViews(providerId);
+      setState(() => _page = 1);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Template submitted to Meta. Check approval status after refresh.'),
+      ));
+    }
   }
 
   void _refresh() {
@@ -341,11 +367,17 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
                         onSelected: (action) {
                           final providerId = positiveId(item['providerSettingId']);
                           if (providerId != null) {
-                            _performMetaAction(action, providerId, template: item);
+                            if (action == 'edit') {
+                              _openEditor(providerId, existing: item);
+                            } else {
+                              _performMetaAction(action, providerId, template: item);
+                            }
                           }
                         },
                         itemBuilder: (_) => [
                           const PopupMenuItem(value: 'refresh', child: Text('Refresh status')),
+                          if (canEditOnMobile(item))
+                            const PopupMenuItem(value: 'edit', child: Text('Edit template')),
                           if (isStandardMetaTemplate(item))
                             const PopupMenuItem(value: 'delete', child: Text('Delete template')),
                         ],
@@ -474,7 +506,22 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
           ),
         ),
         if (_mutationBusy) const LinearProgressIndicator(),
-        Expanded(child: result.when(
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Row(children: [
+            Expanded(child: OutlinedButton.icon(
+              onPressed: _mutationBusy ? null : () => setState(() => _library = !_library),
+              icon: const Icon(Icons.library_books_outlined),
+              label: Text(_library ? 'My Templates' : 'Meta Template Library'),
+            )),
+            const SizedBox(width: 8),
+            if (!_library) FilledButton.icon(
+              onPressed: _mutationBusy ? null : () => _openEditor(selected),
+              icon: const Icon(Icons.add), label: const Text('Create')),
+          ])),
+        Expanded(child: _library
+          ? MobileMetaTemplateLibrary(key: ValueKey(selected), providerId: selected,
+              onAdded: () => _invalidateTemplateViews(selected))
+          : result.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => _error(error, () => ref.invalidate(metaCatalogPageProvider(query))),
           data: (page) => page.items.isEmpty && _page > 1
