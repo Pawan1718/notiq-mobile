@@ -151,6 +151,24 @@ bool isStandardMetaTemplate(Map<String, dynamic> row) {
           )));
 }
 
+String metaApprovalGuidance(Object? status) {
+  switch (status?.toString().trim().toUpperCase()) {
+    case 'APPROVED':
+      return 'Approved by Meta. Sending still depends on compatibility and connection readiness.';
+    case 'PENDING':
+    case 'IN_REVIEW':
+      return 'Waiting for Meta review. Refresh the status after review.';
+    case 'REJECTED':
+      return 'Meta rejected this template. Check its content and policy; edit and resubmit if eligible.';
+    case 'PAUSED':
+      return 'Meta paused delivery. Review template quality before resuming.';
+    case 'DISABLED':
+      return 'Meta disabled this template. It cannot be sent.';
+    default:
+      return 'Check Meta for the latest approval status.';
+  }
+}
+
 class TemplateCatalogPage extends ConsumerStatefulWidget {
   const TemplateCatalogPage({super.key});
 
@@ -419,9 +437,12 @@ class _TemplateCatalogPageState extends ConsumerState<TemplateCatalogPage> {
             const SizedBox(height: 12),
             if (meta) ...[
               _detail('Approval', item['status']),
+              _detail('What this means', metaApprovalGuidance(item['status'])),
               _detail('Language', item['language']),
               _detail('Category', item['category']),
               _detail('Last synced', item['lastSyncedAtUtc']),
+              if (item['status']?.toString().toUpperCase() == 'REJECTED')
+                _detail('Rejection details', 'The existing API does not expose a rejection reason. Open Meta WhatsApp Manager for the exact reason.'),
               if (item['isSendCompatible'] == false)
                 _detail('Send compatibility', item['sendCompatibilityMessage'] ?? 'Requires setup'),
               if (blocks.isEmpty) const Text('Preview unavailable'),
