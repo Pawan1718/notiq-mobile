@@ -181,7 +181,7 @@ class _LibraryState extends ConsumerState<MobileMetaTemplateLibrary> {
                 onPressed:busy || entry['localTemplateId']!=null ||
                   !['UTILITY','AUTHENTICATION'].contains(entry['category'])?null:()=>add(entry),
                 child:Text(entry['localTemplateId']!=null?'Already added':'Add to My Templates'))),
-            ]))));
+            ])));
         })),
       Padding(padding:const EdgeInsets.all(8),child:Row(children:[
         TextButton(onPressed:busy||cursors.length==1?null:(){
