@@ -327,8 +327,21 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
           crossAxisAlignment:CrossAxisAlignment.start,children:[
           if(headerFormat=='TEXT' && header.text.isNotEmpty)
             Text(header.text,style:const TextStyle(fontWeight:FontWeight.bold)),
-          if(['IMAGE','VIDEO','DOCUMENT'].contains(headerFormat))
-            Text(sampleMedia==null?headerFormat+' sample required':headerFormat+' sample: '+sampleMedia!.name),
+          if(['IMAGE','VIDEO','DOCUMENT'].contains(headerFormat)) ...[
+            if(sampleMedia?.previewBytes != null)
+              ClipRRect(borderRadius: BorderRadius.circular(8),
+                child: Image.memory(sampleMedia!.previewBytes!,
+                  height: 150, width: double.infinity, fit: BoxFit.contain)),
+            if(sampleMedia?.previewBytes == null)
+              Row(children: [
+                Icon(headerFormat=='VIDEO'?Icons.video_file_outlined:
+                  headerFormat=='DOCUMENT'?Icons.picture_as_pdf_outlined:Icons.image_outlined),
+                const SizedBox(width: 8),
+                Expanded(child: Text(sampleMedia == null
+                  ? headerFormat+' sample required'
+                  : sampleMedia!.name+' (sample uploaded)')),
+              ]),
+          ],
           Text(preview.isEmpty?'Message preview':preview),
           if(footer.text.isNotEmpty)Text(footer.text,style:Theme.of(context).textTheme.bodySmall),
           if(buttonType!='NONE')Text(buttonType=='QUICK_REPLY'
