@@ -1276,16 +1276,56 @@ class _CampaignRecipientsBodyState extends ConsumerState<_CampaignRecipientsBody
           },
           onRetarget: campaign == null || campaign.isDraft ||
               campaignChannelNumber(campaign.raw['channel']) != 4 ||
-              _selection.contactIds.isEmpty || _selection.contactIds.length > 10000
+              _selection.totalTargetCount == 0 || _selection.totalTargetCount > 10000
               ? null : () async {
+            var ids = _selection.contactIds;
+            final unlinkedIds = _selection.unlinkedRecipientIds;
+            if (unlinkedIds.isNotEmpty) {
+              try {
+                ids = await ref.read(campaignRepositoryProvider).resolveRecipientContacts(
+                  widget.id,
+                  recipientIds: unlinkedIds,
+                  contactIds: ids,
+                  excludeOptedOut: true,
+                );
+                if (mounted) ref.invalidate(campaignInsightRecipientsProvider);
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not link recipients: $e')),
+                  );
+                }
+                return;
+              }
+            }
+            if (!mounted || ids.isEmpty) return;
             await showCampaignRetargetSheet(context, campaignId: widget.id,
-              contactIds: _selection.contactIds,
-              unlinkedCount: _selection.items.where((item) => number(item['contactId']) <= 0).length);
+              contactIds: ids,
+              unlinkedCount: 0);
             if (mounted) ref.invalidate(filteredCampaignsProvider);
           },
-          onOrganize: _selection.contactIds.isEmpty ? null : () async {
-            await showCampaignOrganizeSheet(context, _selection.contactIds,
-              _selection.items.where((item) => number(item['contactId']) <= 0).length);
+          onOrganize: _selection.totalTargetCount == 0 ? null : () async {
+            var ids = _selection.contactIds;
+            final unlinkedIds = _selection.unlinkedRecipientIds;
+            if (unlinkedIds.isNotEmpty) {
+              try {
+                ids = await ref.read(campaignRepositoryProvider).resolveRecipientContacts(
+                  widget.id,
+                  recipientIds: unlinkedIds,
+                  contactIds: ids,
+                );
+                if (mounted) ref.invalidate(campaignInsightRecipientsProvider);
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not link recipients: $e')),
+                  );
+                }
+                return;
+              }
+            }
+            if (!mounted || ids.isEmpty) return;
+            await showCampaignOrganizeSheet(context, ids, 0);
           },
           onAssign: !replies || _selection.conversationIds.isEmpty ? null : () async {
             final selected = <int, int>{

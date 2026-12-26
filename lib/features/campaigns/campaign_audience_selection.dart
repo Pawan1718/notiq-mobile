@@ -20,6 +20,14 @@ class CampaignAudienceSelection {
       if (number(item['contactId']) > 0) number(item['contactId']),
   };
 
+  Set<int> get unlinkedRecipientIds => {
+    for (final item in _items.values)
+      if (number(item['contactId']) <= 0 && number(item['campaignRecipientId']) > 0)
+        number(item['campaignRecipientId']),
+  };
+
+  int get totalTargetCount => contactIds.length + unlinkedRecipientIds.length;
+
   Set<int> get conversationIds => {
     for (final entry in _items.entries)
       if (entry.key.startsWith('conversation:') &&

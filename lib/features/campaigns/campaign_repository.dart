@@ -175,6 +175,29 @@ class CampaignRepository {
     return result.data!;
   }
 
+  Future<Set<int>> resolveRecipientContacts(
+    int campaignId, {
+    required Iterable<int> recipientIds,
+    Iterable<int> contactIds = const [],
+    bool excludeOptedOut = false,
+  }) async {
+    final rIds = recipientIds.where((e) => e > 0).toSet().toList()..sort();
+    final cIds = contactIds.where((e) => e > 0).toSet().toList()..sort();
+    if (rIds.isEmpty) return cIds.toSet();
+    final result = await _api.post<Map<String, dynamic>>(
+      '/api/communication/insights/campaigns/$campaignId/resolve-contacts',
+      {
+        'recipientIds': rIds,
+        'contactIds': cIds,
+        'excludeOptedOut': excludeOptedOut,
+      },
+      objectMap,
+    );
+    final raw = result.data?['contactIds'];
+    if (raw is! List) throw const FormatException('Unable to link selected recipients to contacts.');
+    return raw.map(number).where((e) => e > 0).toSet();
+  }
+
   Future<Map<String, dynamic>> retryAllFailed(int id) =>
       request('$campaignBase/campaigns/$id/retry-failed', {});
 
