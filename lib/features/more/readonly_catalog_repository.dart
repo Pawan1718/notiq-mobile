@@ -13,7 +13,7 @@ class ReadOnlyCatalogRepository {
         (entry) => Map<String, dynamic>.from(entry as Map),
       ).toList(),
     );
-    return response.data ?? const [];
+    return response.data ?? (throw const FormatException('Catalog response missing data'));
   }
 
   Future<List<Map<String, dynamic>>> providers() =>
@@ -24,13 +24,13 @@ class ReadOnlyCatalogRepository {
 }
 
 final readOnlyCatalogRepositoryProvider = Provider<ReadOnlyCatalogRepository>(
-  (ref) => ReadOnlyCatalogRepository(ref.read(apiClientProvider)),
+  (ref) => ReadOnlyCatalogRepository(ref.watch(apiClientProvider)),
 );
 
 final providerCatalogProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
-  (ref) => ref.read(readOnlyCatalogRepositoryProvider).providers(),
+  (ref) => ref.watch(readOnlyCatalogRepositoryProvider).providers(),
 );
 
 final templateCatalogProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>(
-  (ref) => ref.read(readOnlyCatalogRepositoryProvider).templates(),
+  (ref) => ref.watch(readOnlyCatalogRepositoryProvider).templates(),
 );
