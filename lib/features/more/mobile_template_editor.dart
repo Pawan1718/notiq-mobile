@@ -19,13 +19,13 @@ final variablePattern = RegExp(r'\{\{([1-9][0-9]*)\}\}');
 }
 
 bool validDynamicTemplateUrlExample(String url, String example) {
-  final dynamic = dynamicTemplateUrl(url);
+  final dynamicUrl = dynamicTemplateUrl(url);
   final value = example.trim();
   final parsed = Uri.tryParse(value);
-  return dynamic != null && parsed != null &&
+  return dynamicUrl != null && parsed != null &&
       parsed.scheme == 'https' && parsed.host.isNotEmpty &&
-      parsed.userInfo.isEmpty && value.startsWith(dynamic.prefix) &&
-      value.length > dynamic.prefix.length &&
+      parsed.userInfo.isEmpty && value.startsWith(dynamicUrl.prefix) &&
+      value.length > dynamicUrl.prefix.length &&
       !value.contains(RegExp(r'[\s{}]'));
 }
 
@@ -53,13 +53,13 @@ String? templateDraftError(String name, String language, String body,
   if (buttonType == 'QUICK_REPLY' && (replies.isEmpty || replies.length > 3 ||
       replies.any((v) => v.trim().isEmpty || v.length > 25))) return 'Provide 1–3 valid quick replies.';
   if (buttonType == 'URL') {
-    final dynamic = dynamicTemplateUrl(target);
-    final parsed = Uri.tryParse(dynamic == null ? target : dynamic.prefix);
+    final dynamicUrl = dynamicTemplateUrl(target);
+    final parsed = Uri.tryParse(dynamicUrl == null ? target : dynamicUrl.prefix);
     if (label.trim().isEmpty || label.length > 25 || parsed == null ||
         parsed.scheme != 'https' || parsed.host.isEmpty ||
         parsed.userInfo.isNotEmpty || target.contains(RegExp(r'\s')) ||
-        (target.contains('{{') && dynamic == null) ||
-        (dynamic != null && (urlExample == null ||
+        (target.contains('{{') && dynamicUrl == null) ||
+        (dynamicUrl != null && (urlExample == null ||
             !validDynamicTemplateUrlExample(target, urlExample)))) {
       return 'URL button needs HTTPS and, for dynamic URLs, a matching example URL.';
     }
