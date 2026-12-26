@@ -6,6 +6,29 @@ import '../../core/api/api_response.dart';
 import 'template_media_sample.dart';
 
 final variablePattern = RegExp(r'\{\{([1-9][0-9]*)\}\}');
+({String prefix, String token})? dynamicTemplateUrl(String value) {
+  final candidate = value.trim();
+  final matches = RegExp(r'\{\{([a-zA-Z0-9_]+)\}\}').allMatches(candidate).toList();
+  if (matches.length != 1 || matches.single.end != candidate.length ||
+      candidate.contains(RegExp(r'\s'))) return null;
+  final prefix = candidate.substring(0, matches.single.start);
+  final uri = Uri.tryParse(prefix);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) return null;
+  return (prefix:prefix, token:matches.single.group(1)!);
+}
+
+bool validDynamicTemplateUrlExample(String url, String example) {
+  final dynamic = dynamicTemplateUrl(url);
+  final value = example.trim();
+  final parsed = Uri.tryParse(value);
+  return dynamic != null && parsed != null &&
+      parsed.scheme == 'https' && parsed.host.isNotEmpty &&
+      parsed.userInfo.isEmpty && value.startsWith(dynamic.prefix) &&
+      value.length > dynamic.prefix.length &&
+      !value.contains(RegExp(r'[\s{}]'));
+}
+
 List<String> templateVariables(String body) => variablePattern.allMatches(body)
     .map((m) => m.group(1)!).toSet().toList()
     ..sort((a,b) => int.parse(a).compareTo(int.parse(b)));
@@ -13,7 +36,7 @@ List<String> templateVariables(String body) => variablePattern.allMatches(body)
 String? templateDraftError(String name, String language, String body,
     Map<String,String> samples, String header, String buttonType,
     List<String> replies, String target, String label,
-    {String headerFormat = 'NONE', String? headerHandle}) {
+    {String headerFormat = 'NONE', String? headerHandle, String? urlExample}) {
   if (!RegExp(r'^[a-z0-9_]{1,512}$').hasMatch(name)) return 'Use lowercase letters, digits and underscores in name.';
   if (!RegExp(r'^[a-z]{2,3}(_[A-Z]{2})?$').hasMatch(language)) return 'Invalid language code.';
   if (body.trim().isEmpty || body.length > 1024) return 'Body is required (max 1024 characters).';
@@ -29,9 +52,18 @@ String? templateDraftError(String name, String language, String body,
     return 'Upload the required Meta sample media before submitting.';
   if (buttonType == 'QUICK_REPLY' && (replies.isEmpty || replies.length > 3 ||
       replies.any((v) => v.trim().isEmpty || v.length > 25))) return 'Provide 1–3 valid quick replies.';
-  if (buttonType == 'URL' && (label.trim().isEmpty || label.length > 25 ||
-      Uri.tryParse(target)?.scheme != 'https' || (Uri.tryParse(target)?.host.isEmpty ?? true) ||
-      target.contains('{{'))) return 'Provide a valid static HTTPS button URL and label.';
+  if (buttonType == 'URL') {
+    final dynamic = dynamicTemplateUrl(target);
+    final parsed = Uri.tryParse(dynamic == null ? target : dynamic.prefix);
+    if (label.trim().isEmpty || label.length > 25 || parsed == null ||
+        parsed.scheme != 'https' || parsed.host.isEmpty ||
+        parsed.userInfo.isNotEmpty || target.contains(RegExp(r'\s')) ||
+        (target.contains('{{') && dynamic == null) ||
+        (dynamic != null && (urlExample == null ||
+            !validDynamicTemplateUrlExample(target, urlExample)))) {
+      return 'URL button needs HTTPS and, for dynamic URLs, a matching example URL.';
+    }
+  }
   if (buttonType == 'PHONE_NUMBER' && (label.trim().isEmpty ||
       !RegExp(r'^\+[1-9][0-9]{6,14}$').hasMatch(target))) return 'Provide a valid international phone button.';
   return null;
@@ -39,7 +71,7 @@ String? templateDraftError(String name, String language, String body,
 
 List<Map<String,dynamic>> templateDraftComponents(String body, String header, String footer,
     Map<String,String> samples, String buttonType, List<String> replies,
-    String label, String target, {String headerFormat = 'NONE', String? headerHandle}) {
+    String label, String target, {String headerFormat = 'NONE', String? headerHandle, String? urlExample}) {
   final result = <Map<String,dynamic>>[];
   if (headerFormat == 'TEXT') result.add({'type':'HEADER','format':'TEXT','text':header.trim()});
   if (['IMAGE','VIDEO','DOCUMENT'].contains(headerFormat)) result.add({
@@ -54,6 +86,7 @@ List<Map<String,dynamic>> templateDraftComponents(String body, String header, St
     result.add({'type':'BUTTONS','buttons':[{
       'type':buttonType,'text':label.trim(),
       if (buttonType == 'URL') 'url':target.trim(),
+      if (buttonType == 'URL' && dynamicTemplateUrl(target) != null) 'urlExample':urlExample!.trim(),
       if (buttonType == 'PHONE_NUMBER') 'phoneNumber':target.trim(),
     }]});
   }
@@ -120,7 +153,8 @@ class MobileTemplateEditor extends ConsumerStatefulWidget {
 class _EditorState extends ConsumerState<MobileTemplateEditor> {
   final name=TextEditingController(), language=TextEditingController(text:'en_US'),
     body=TextEditingController(),header=TextEditingController(),footer=TextEditingController(),
-    buttonLabel=TextEditingController(),buttonTarget=TextEditingController();
+    buttonLabel=TextEditingController(),buttonTarget=TextEditingController(),
+    urlExample=TextEditingController();
   final samples=<String,TextEditingController>{};
   final replies=<TextEditingController>[];
   String category='UTILITY', buttonType='NONE', headerFormat='NONE';
@@ -175,7 +209,7 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
     body.addListener(() { if (mounted) setState((){}); });
   }
   @override void dispose() {
-    for(final c in [name,language,body,header,footer,buttonLabel,buttonTarget,
+    for(final c in [name,language,body,header,footer,buttonLabel,buttonTarget,urlExample,
       ...samples.values,...replies]) { c.dispose(); }
     super.dispose();
   }
@@ -194,7 +228,8 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
     final problem=templateDraftError(name.text.trim(),language.text.trim(),body.text,
       sampleValues,header.text,buttonType,[for(final c in replies)c.text],
       buttonTarget.text,buttonLabel.text,
-      headerFormat:headerFormat,headerHandle:sampleMedia?.handle);
+      headerFormat:headerFormat,headerHandle:sampleMedia?.handle,
+      urlExample:urlExample.text);
     if(problem!=null) {setState(()=>error=problem);return;}
     final epoch=ref.read(sessionEpochProvider);
     setState((){busy=true;error=null;});
@@ -202,7 +237,8 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
       'name':name.text.trim(),'language':language.text.trim(),'category':category,
       'components':templateDraftComponents(body.text,header.text,footer.text,sampleValues,
         buttonType,[for(final c in replies)c.text],buttonLabel.text,buttonTarget.text,
-        headerFormat:headerFormat,headerHandle:sampleMedia?.handle),
+        headerFormat:headerFormat,headerHandle:sampleMedia?.handle,
+        urlExample:urlExample.text),
       'componentsJson':'[]',
     };
     try {
@@ -281,7 +317,9 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
         ],
         if(buttonType=='URL'||buttonType=='PHONE_NUMBER') ...[
           field(buttonLabel,'Button label'),
-          field(buttonTarget,buttonType=='URL'?'Static HTTPS URL':'International phone number'),
+          field(buttonTarget,buttonType=='URL'?'HTTPS URL (optional {{code}} at end)':'International phone number'),
+          if(buttonType=='URL' && dynamicTemplateUrl(buttonTarget.text)!=null)
+            field(urlExample,'Full sample URL for Meta approval'),
         ],
         const SizedBox(height:12),
         Text('Live preview',style:Theme.of(context).textTheme.titleMedium),
@@ -295,6 +333,8 @@ class _EditorState extends ConsumerState<MobileTemplateEditor> {
           if(footer.text.isNotEmpty)Text(footer.text,style:Theme.of(context).textTheme.bodySmall),
           if(buttonType!='NONE')Text(buttonType=='QUICK_REPLY'
             ?replies.map((r)=>r.text).join(' | '):buttonLabel.text),
+          if(buttonType=='URL') Text(dynamicTemplateUrl(buttonTarget.text)!=null &&
+            urlExample.text.trim().isNotEmpty ? urlExample.text.trim() : buttonTarget.text),
         ]))),
         const SizedBox(height:12),
         FilledButton(onPressed:busy?null:save,child:Text(busy?'Submitting…':
