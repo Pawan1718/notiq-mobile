@@ -86,7 +86,7 @@ void main() {
     cache.finishTemplateAttempt(confirmed: true);
     expect(cache.templateAttempt, isNull);
   });
-  test('rejects stale, variable or unapproved templates', () {
+  test('rejects stale or unapproved templates and parses variable templates', () {
     final now = DateTime.utc(2026, 12, 6);
     final raw = <String, dynamic>{
       'id': 1, 'providerSettingId': 2, 'status': 'APPROVED',
@@ -95,7 +95,9 @@ void main() {
     };
     expect(ApprovedTextTemplate.parse(raw, 2, now: now), isNotNull);
     expect(ApprovedTextTemplate.parse({...raw, 'status': 'PENDING'}, 2, now: now), isNull);
-    expect(ApprovedTextTemplate.parse({...raw, 'componentsJson': '[{"type":"BODY","text":"Hello {{1}}"}]'}, 2, now: now), isNull);
+    final withVar = ApprovedTextTemplate.parse({...raw, 'componentsJson': '[{"type":"BODY","text":"Hello {{1}}"}]'}, 2, now: now);
+    expect(withVar, isNotNull);
+    expect(withVar!.bodyPlaceholders, ['1']);
     expect(ApprovedTextTemplate.parse(raw, 2, now: now.add(const Duration(days: 2))), isNull);
   });
 }
