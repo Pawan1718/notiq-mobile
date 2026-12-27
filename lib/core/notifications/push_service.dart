@@ -44,6 +44,19 @@ class PushService {
   bool _started = false;
   bool _localNotificationsReady = false;
   final List<String> _recentMessageIds = <String>[];
+  // Foreground-only previews: bounded and cleared on sign-out. No message
+  // content is written to persistent storage.
+  final Map<String, List<Message>> _recentConversationMessages = {};
+  static const _maxConversationMessages = 5;
+  static const _maxTrackedConversations = 24;
+
+  static int _stableNotificationId(String key) {
+    var hash = 0x811c9dc5;
+    for (final unit in key.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+    }
+    return hash;
+  }
 
   Future<String> _installationId() async {
     final existing = await _storage.read(key: _deviceKey);
@@ -168,6 +181,8 @@ class PushService {
     _retryTimer?.cancel();
     _registeredToken = null;
     _registeredEpoch = null;
+    _recentMessageIds.clear();
+    _recentConversationMessages.clear();
     String? id;
     try {
       id = await _storage.read(key: _deviceKey);
@@ -201,9 +216,37 @@ class PushService {
     if ((title == null || title.isEmpty) && (body == null || body.isEmpty)) {
       return;
     }
-    final notificationId = messageId != null && messageId.isNotEmpty
-        ? messageId.hashCode & 0x7fffffff
-        : DateTime.now().millisecondsSinceEpoch & 0x7fffffff;
+    final entity = message.data['entityName']?.toString().toLowerCase();
+    final conversationId = int.tryParse(message.data['entityId']?.toString() ?? '');
+    final isConversation = entity == 'conversation' && conversationId != null && conversationId > 0;
+    final conversationKey = isConversation
+        ? (message.data['notificationTag']?.toString() ?? 'notiq-conversation-$conversationId')
+        : null;
+    final notificationId = conversationKey == null
+        ? (messageId != null && messageId.isNotEmpty
+            ? messageId.hashCode & 0x7fffffff
+            : DateTime.now().millisecondsSinceEpoch & 0x7fffffff)
+        : _stableNotificationId(conversationKey);
+
+    StyleInformation style = BigTextStyleInformation(body ?? '');
+    if (conversationKey != null) {
+      final sender = (title ?? '').split(' · ').first.trim();
+      final person = Person(name: sender.isEmpty ? 'Customer' : sender);
+      // LRU bounds keep previews from growing indefinitely during long sessions.
+      if (!_recentConversationMessages.containsKey(conversationKey) &&
+          _recentConversationMessages.length >= _maxTrackedConversations) {
+        _recentConversationMessages.remove(_recentConversationMessages.keys.first);
+      }
+      final messages = _recentConversationMessages.putIfAbsent(conversationKey, () => <Message>[]);
+      messages.add(Message(body ?? 'New message', DateTime.now(), person));
+      if (messages.length > _maxConversationMessages) messages.removeAt(0);
+      style = MessagingStyleInformation(
+        const Person(name: 'You'),
+        conversationTitle: title,
+        groupConversation: false,
+        messages: List<Message>.of(messages),
+      );
+    }
     try {
       await _localNotifications.show(
         id: notificationId,
@@ -216,7 +259,12 @@ class PushService {
             channelDescription: _androidChannelDescription,
             importance: Importance.high,
             priority: Priority.high,
-            styleInformation: BigTextStyleInformation(body ?? ''),
+            category: conversationKey == null
+                ? AndroidNotificationCategory.status
+                : AndroidNotificationCategory.message,
+            groupKey: conversationKey == null ? null : 'notiq-inbox-conversations',
+            tag: conversationKey,
+            styleInformation: style,
           ),
         ),
         payload: jsonEncode(message.data),
