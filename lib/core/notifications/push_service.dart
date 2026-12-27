@@ -239,13 +239,14 @@ class PushService {
     final conversationKey =
         InboxNotificationPresentation.conversationKey(message.data);
     final isConversation = conversationKey != null;
-    final channel = (title ?? '').split(' · ').last;
-    final knownChannel = const ['WhatsApp', 'Instagram', 'Messenger', 'Website Chat']
-        .contains(channel) ? channel : 'Inbox';
-    final displayTitle = isConversation && hiddenPreview
-        ? 'Notiq · $knownChannel' : title;
-    final displayBody = isConversation && hiddenPreview
-        ? 'New message · Open Notiq to view' : body;
+    final display = InboxNotificationPresentation.displayText(
+      title: title,
+      body: body,
+      isConversation: isConversation,
+      hiddenPreview: hiddenPreview,
+    );
+    final displayTitle = display.title;
+    final displayBody = display.body;
     final notificationId = conversationKey == null
         ? (messageId != null && messageId.isNotEmpty
             ? messageId.hashCode & 0x7fffffff
@@ -254,6 +255,9 @@ class PushService {
 
     StyleInformation style = BigTextStyleInformation(displayBody ?? '');
     Uint8List? avatarBytes;
+    if (hiddenPreview) {
+      _recentConversationMessages.remove(conversationKey);
+    }
     if (conversationKey != null && !hiddenPreview) {
       final sender = (title ?? '').split(' · ').first.trim();
       final senderLabel = sender.isEmpty ? 'Customer' : sender;
