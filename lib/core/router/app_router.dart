@@ -7,6 +7,7 @@ import '../../features/auth/login_page.dart';
 import '../../features/dashboard/dashboard_page.dart';
 import '../../features/inbox/inbox_page.dart';
 import '../../features/inbox/inbox_repository.dart';
+import '../../features/inbox/inbox_models.dart';
 import '../../features/inbox/conversation_page.dart';
 import '../../features/inbox/widgets/conversation_tile.dart';
 import '../../features/contacts/contacts_page.dart';
