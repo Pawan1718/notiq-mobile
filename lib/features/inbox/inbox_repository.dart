@@ -265,6 +265,23 @@ class InboxRepository {
     return response.data!;
   }
 
+  /// Resolve a notification-linked thread from the authorized unified Inbox.
+  /// Do not guess the channel or allow replies without real conversation metadata.
+  Future<InboxConversation?> findConversationById(int id) async {
+    if (id <= 0) return null;
+    // This list API has no ID filter/detail endpoint. Bound requests so stale
+    // notification taps cannot cause unbounded fetching on large workspaces.
+    const maxPages = 100;
+    for (var page = 1; page <= maxPages; page++) {
+      final result = await conversations(page: page);
+      for (final item in result.items) {
+        if (item.id == id) return item;
+      }
+      if (page >= result.totalPages) return null;
+    }
+    throw StateError('Conversation lookup exceeded the supported page limit.');
+  }
+
   // No dedicated detail endpoint: exact ID matching in the authorized channel search.
   Future<InboxConversation?> findConversation(InboxConversation previous) async {
     final search = previous.phoneNumber.trim().isNotEmpty ? previous.phoneNumber.trim() : previous.contactName.trim();
