@@ -208,6 +208,19 @@ class PushService {
   Future<void> _onForegroundMessage(RemoteMessage message) async {
     if (ref.read(authProvider).valueOrNull != true) return;
     if (!_localNotificationsReady) return;
+    // Respect existing device alert preference. Secure-storage failure must
+    // never accidentally reveal previews when user opted out.
+    bool hiddenPreview = true;
+    try {
+      if (await _storage.read(key: 'notiq.mobile.foregroundAlerts') == 'false') {
+        return;
+      }
+      hiddenPreview =
+          await _storage.read(key: 'notiq.mobile.hideForegroundPreviews') == 'true';
+    } catch (_) {
+      // Fail closed for sensitive content if privacy preference can't load.
+    }
+    if (ref.read(authProvider).valueOrNull != true) return;
     final messageId = message.messageId;
     if (messageId != null && messageId.isNotEmpty) {
       if (_recentMessageIds.contains(messageId)) return;
@@ -226,15 +239,22 @@ class PushService {
     final conversationKey =
         InboxNotificationPresentation.conversationKey(message.data);
     final isConversation = conversationKey != null;
+    final channel = (title ?? '').split(' · ').last;
+    final knownChannel = const ['WhatsApp', 'Instagram', 'Messenger', 'Website Chat']
+        .contains(channel) ? channel : 'Inbox';
+    final displayTitle = isConversation && hiddenPreview
+        ? 'Notiq · $knownChannel' : title;
+    final displayBody = isConversation && hiddenPreview
+        ? 'New message · Open Notiq to view' : body;
     final notificationId = conversationKey == null
         ? (messageId != null && messageId.isNotEmpty
             ? messageId.hashCode & 0x7fffffff
             : DateTime.now().millisecondsSinceEpoch & 0x7fffffff)
         : InboxNotificationPresentation.stableId(conversationKey);
 
-    StyleInformation style = BigTextStyleInformation(body ?? '');
+    StyleInformation style = BigTextStyleInformation(displayBody ?? '');
     Uint8List? avatarBytes;
-    if (conversationKey != null) {
+    if (conversationKey != null && !hiddenPreview) {
       final sender = (title ?? '').split(' · ').first.trim();
       final senderLabel = sender.isEmpty ? 'Customer' : sender;
       avatarBytes = _senderInitialAvatars[senderLabel];
@@ -273,8 +293,8 @@ class PushService {
     try {
       await _localNotifications.show(
         id: notificationId,
-        title: title,
-        body: body,
+        title: displayTitle,
+        body: displayBody,
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             _androidChannelId,
