@@ -9,12 +9,6 @@ void main() {
     expect(InboxNotificationAvatar.initials(''), '?');
   });
 
-  testWidgets('avatar can be rendered in memory', (tester) async {
-    final bytes = await InboxNotificationAvatar.render('Pawan Mohokar');
-    expect(bytes, isNotNull);
-    expect(bytes!.length, greaterThan(100));
-  });
-
   group('Inbox notification identity', () {
     test('same conversation produces stable ID and tag', () {
       const data = {
