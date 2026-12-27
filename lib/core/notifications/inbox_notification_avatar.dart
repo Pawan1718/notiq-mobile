@@ -9,7 +9,7 @@ class InboxNotificationAvatar {
   const InboxNotificationAvatar._();
 
   static String initials(String name) {
-    final words = name.trim().split(RegExp(r'\\s+')).where((w) => w.isNotEmpty).toList();
+    final words = name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     if (words.isEmpty) return '?';
     return words.take(2).map((w) => String.fromCharCode(w.runes.first)).join().toUpperCase();
   }
