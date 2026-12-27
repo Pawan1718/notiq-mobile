@@ -209,13 +209,14 @@ class PushService {
         id: notificationId,
         title: title,
         body: body,
-        notificationDetails: const NotificationDetails(
+        notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             _androidChannelId,
             _androidChannelName,
             channelDescription: _androidChannelDescription,
             importance: Importance.high,
             priority: Priority.high,
+            styleInformation: BigTextStyleInformation(body ?? ''),
           ),
         ),
         payload: jsonEncode(message.data),
