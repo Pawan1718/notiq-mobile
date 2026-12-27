@@ -47,6 +47,41 @@ void main() {
       expect(InboxNotificationPresentation.channelIcon('Campaign finished'), isNull);
     });
 
+    test('privacy hides sender and message for foreground conversations', () {
+      final hidden = InboxNotificationPresentation.displayText(
+        title: 'Pawan Mohokar · WhatsApp',
+        body: 'Secret client message',
+        isConversation: true,
+        hiddenPreview: true,
+      );
+      expect(hidden.title, 'Notiq · WhatsApp');
+      expect(hidden.body, 'New message · Open Notiq to view');
+      expect(hidden.title, isNot(contains('Pawan')));
+      expect(hidden.body, isNot(contains('Secret')));
+    });
+
+    test('privacy never alters non-chat alerts', () {
+      final output = InboxNotificationPresentation.displayText(
+        title: 'Campaign completed',
+        body: 'Sent to 50 recipients',
+        isConversation: false,
+        hiddenPreview: true,
+      );
+      expect(output.title, 'Campaign completed');
+      expect(output.body, 'Sent to 50 recipients');
+    });
+
+    test('visible foreground notifications preserve real sender', () {
+      final output = InboxNotificationPresentation.displayText(
+        title: 'Rahul · Messenger',
+        body: 'Hello',
+        isConversation: true,
+        hiddenPreview: false,
+      );
+      expect(output.title, 'Rahul · Messenger');
+      expect(output.body, 'Hello');
+    });
+
     test('memory is bounded', () {
       expect(InboxNotificationPresentation.maxConversationMessages, 5);
       expect(InboxNotificationPresentation.maxTrackedConversations, 24);
