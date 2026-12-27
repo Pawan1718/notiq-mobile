@@ -31,6 +31,28 @@ class InboxNotificationPresentation {
     return null;
   }
 
+  /// Keeps customer identities and message text out of foreground alerts
+  /// when a device opts to hide previews. Does not affect OS-rendered FCM.
+  static ({String? title, String? body}) displayText({
+    required String? title,
+    required String? body,
+    required bool isConversation,
+    required bool hiddenPreview,
+  }) {
+    if (!isConversation || !hiddenPreview) {
+      return (title: title, body: body);
+    }
+    final suffix = (title ?? '').split(' · ').last;
+    final channel = const ['WhatsApp', 'Instagram', 'Messenger', 'Website Chat']
+            .contains(suffix)
+        ? suffix
+        : 'Inbox';
+    return (
+      title: 'Notiq · $channel',
+      body: 'New message · Open Notiq to view',
+    );
+  }
+
   static int stableId(String key) {
     var hash = 0x811c9dc5;
     for (final unit in key.codeUnits) {
