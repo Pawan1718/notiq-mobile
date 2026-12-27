@@ -6,10 +6,18 @@ import 'notiq_app_shell.dart';
 import '../../features/auth/login_page.dart';
 import '../../features/dashboard/dashboard_page.dart';
 import '../../features/inbox/inbox_page.dart';
+import '../../features/inbox/inbox_repository.dart';
+import '../../features/inbox/conversation_page.dart';
+import '../../features/inbox/widgets/conversation_tile.dart';
 import '../../features/contacts/contacts_page.dart';
 import '../../features/campaigns/campaigns_page.dart';
 import '../../features/more/more_page.dart';
 import '../../features/notifications/notification_page.dart';
+
+final _conversationRouteProvider =
+    FutureProvider.autoDispose.family<InboxConversation?, int>(
+  (ref, id) => ref.watch(inboxRepositoryProvider).findConversationById(id),
+);
 
 final routerProvider = Provider<GoRouter>((ref) {
   ref.watch(sessionEpochProvider);
@@ -58,9 +66,44 @@ final routerProvider = Provider<GoRouter>((ref) {
                   builder: (context, state) {
                     final id = int.tryParse(state.pathParameters['id'] ?? '');
                     if (id == null) return const InboxPage();
-                    final title =
-                        state.uri.queryParameters['title'] ?? 'Conversation';
-                    return ConversationPage(conversationId: id, title: title);
+                    // A push tap has only an ID. Resolve the authorized Inbox
+                    // record before constructing a reply-capable conversation.
+                    return Consumer(builder: (context, ref, _) {
+                      final resolved = ref.watch(_conversationRouteProvider(id));
+                      return resolved.when(
+                        loading: () => const Scaffold(
+                          body: Center(child: CircularProgressIndicator()),
+                        ),
+                        error: (_, __) => Scaffold(
+                          appBar: AppBar(title: const Text('Conversation')),
+                          body: Center(child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('Could not load this conversation.'),
+                              TextButton(
+                                onPressed: () => ref.invalidate(_conversationRouteProvider(id)),
+                                child: const Text('Retry'),
+                              ),
+                            ],
+                          )),
+                        ),
+                        data: (conversation) {
+                          if (conversation == null) {
+                            return Scaffold(
+                              appBar: AppBar(title: const Text('Conversation')),
+                              body: const Center(
+                                child: Text('This conversation is no longer available.'),
+                              ),
+                            );
+                          }
+                          return ConversationPage(
+                            conversationId: conversation.id,
+                            title: conversationDisplayName(conversation),
+                            initialConversation: conversation,
+                          );
+                        },
+                      );
+                    });
                   },
                 ),
               ],
