@@ -49,10 +49,38 @@ final routerProvider = Provider<GoRouter>((ref) {
             NotiqAppShell(navigationShell: navigationShell),
         branches: [
           StatefulShellBranch(routes: [
-            GoRoute(path: '/inbox', builder: (_, __) => const InboxPage()),
+            GoRoute(
+              path: '/inbox',
+              builder: (_, __) => const InboxPage(),
+              routes: [
+                GoRoute(
+                  path: 'conversation/:id',
+                  builder: (context, state) {
+                    final id = int.tryParse(state.pathParameters['id'] ?? '');
+                    if (id == null) return const InboxPage();
+                    final title =
+                        state.uri.queryParameters['title'] ?? 'Conversation';
+                    return ConversationPage(conversationId: id, title: title);
+                  },
+                ),
+              ],
+            ),
           ]),
           StatefulShellBranch(routes: [
-            GoRoute(path: '/campaigns', builder: (_, __) => const CampaignsPage()),
+            GoRoute(
+              path: '/campaigns',
+              builder: (_, __) => const CampaignsPage(),
+              routes: [
+                GoRoute(
+                  path: ':id',
+                  builder: (context, state) {
+                    final id = int.tryParse(state.pathParameters['id'] ?? '');
+                    if (id == null) return const CampaignsPage();
+                    return CampaignDetailPage(id: id);
+                  },
+                ),
+              ],
+            ),
           ]),
           StatefulShellBranch(routes: [
             GoRoute(path: '/contacts', builder: (_, __) => const ContactsPage()),

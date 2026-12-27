@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../auth/auth_controller.dart';
@@ -19,69 +20,159 @@ class PushService {
   PushService(this.ref);
   final Ref ref;
   final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+  final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
   final FlutterSecureStorage _storage = const FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
+
   static const _deviceKey = 'notiq.fcm.installation.v1';
+  static const _androidChannelId = 'notiq_push_channel';
+  static const _androidChannelName = 'Notiq Notifications';
+  static const _androidChannelDescription =
+      'Incoming Shared Inbox messages and campaign completion alerts.';
+  static const int _maxSeenMessageIds = 50;
+
   StreamSubscription<String>? _tokenSubscription;
   StreamSubscription<RemoteMessage>? _tapSubscription;
   StreamSubscription<RemoteMessage>? _foregroundSubscription;
+  Timer? _retryTimer;
+
   String? _registeredToken;
+  int? _registeredEpoch;
+  Future<void>? _registering;
   bool _started = false;
+  bool _localNotificationsReady = false;
+  final List<String> _recentMessageIds = <String>[];
 
   Future<String> _installationId() async {
     final existing = await _storage.read(key: _deviceKey);
     if (existing != null && existing.isNotEmpty) return existing;
     final random = Random.secure();
-    final id = base64UrlEncode(List<int>.generate(24, (_) => random.nextInt(256)))
-        .replaceAll('=', '');
+    final id =
+        base64UrlEncode(List<int>.generate(24, (_) => random.nextInt(256)))
+            .replaceAll('=', '');
     await _storage.write(key: _deviceKey, value: id);
     return id;
+  }
+
+  Future<void> _initLocalNotifications() async {
+    if (_localNotificationsReady) return;
+    try {
+      const androidSettings =
+          AndroidInitializationSettings('@mipmap/ic_launcher');
+      const initSettings = InitializationSettings(android: androidSettings);
+      await _localNotifications.initialize(
+        settings: initSettings,
+        onDidReceiveNotificationResponse: (response) {
+          final payload = response.payload;
+          if (payload == null || payload.isEmpty) return;
+          try {
+            final decoded = jsonDecode(payload);
+            if (decoded is Map<String, dynamic>) {
+              _openData(decoded);
+            } else if (decoded is Map) {
+              _openData(Map<String, dynamic>.from(decoded));
+            }
+          } catch (_) {}
+        },
+      );
+      const channel = AndroidNotificationChannel(
+        _androidChannelId,
+        _androidChannelName,
+        description: _androidChannelDescription,
+        importance: Importance.high,
+      );
+      await _localNotifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.createNotificationChannel(channel);
+      _localNotificationsReady = true;
+    } catch (_) {
+      // Local notification initialization failure must not break app startup.
+    }
   }
 
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    await _initLocalNotifications();
     _tokenSubscription = _messaging.onTokenRefresh.listen((_) {
+      _registeredToken = null;
       unawaited(register());
     });
     _tapSubscription = FirebaseMessaging.onMessageOpenedApp.listen(_open);
-    // Foreground notifications are handled in-app. Android system tray
-    // display in foreground needs a local-notification presenter (later phase).
-    _foregroundSubscription = FirebaseMessaging.onMessage.listen((_) {});
-    final initial = await _messaging.getInitialMessage();
-    if (initial != null) _open(initial);
+    _foregroundSubscription =
+        FirebaseMessaging.onMessage.listen(_onForegroundMessage);
+    try {
+      final initial = await _messaging.getInitialMessage();
+      if (initial != null) _open(initial);
+    } catch (_) {}
     if (ref.read(authProvider).valueOrNull == true) {
-      await register();
+      unawaited(register());
     }
   }
 
-  Future<void> register() async {
+  Future<void> register() {
+    final inFlight = _registering;
+    if (inFlight != null) return inFlight;
+    final future = _doRegister().whenComplete(() {
+      _registering = null;
+    });
+    _registering = future;
+    return future;
+  }
+
+  Future<void> _doRegister() async {
     if (ref.read(authProvider).valueOrNull != true) return;
-    final permission = await _messaging.requestPermission();
-    if (permission.authorizationStatus != AuthorizationStatus.authorized &&
-        permission.authorizationStatus != AuthorizationStatus.provisional) return;
-    final token = await _messaging.getToken();
-    if (token == null || token.isEmpty) return;
-    final deviceId = await _installationId();
-    // Use the authenticated HTTP client. Device token endpoints return a
-    // minimal {success:true} rather than the normal ApiResponse<T> wrapper.
-    final result = await ref.read(apiClientProvider).dio.post<Object?>(
-      '/api/mobile/device-tokens/register',
-      data: {'deviceId': deviceId, 'fcmToken': token, 'platform': 'android'},
-    );
-    if (result.statusCode != 200 ||
-        result.data is! Map ||
-        (result.data as Map)['success'] != true) {
-      throw StateError('Device push registration rejected.');
+    final epoch = ref.read(sessionEpochProvider);
+    _retryTimer?.cancel();
+    try {
+      final permission = await _messaging.requestPermission();
+      if (permission.authorizationStatus != AuthorizationStatus.authorized &&
+          permission.authorizationStatus != AuthorizationStatus.provisional) {
+        return;
+      }
+      final token = await _messaging.getToken();
+      if (token == null || token.isEmpty) return;
+      if (_registeredToken == token && _registeredEpoch == epoch) return;
+      final deviceId = await _installationId();
+      // Use the authenticated HTTP client. Device token endpoints return a
+      // minimal {success:true} rather than the normal ApiResponse<T> wrapper.
+      final result = await ref.read(apiClientProvider).dio.post<Object?>(
+        '/api/mobile/device-tokens/register',
+        data: {'deviceId': deviceId, 'fcmToken': token, 'platform': 'android'},
+      );
+      if (result.statusCode != 200 ||
+          result.data is! Map ||
+          (result.data as Map)['success'] != true) {
+        throw StateError('Device push registration rejected.');
+      }
+      _registeredToken = token;
+      _registeredEpoch = epoch;
+    } catch (_) {
+      // Never break login or app startup when Firebase or network is unavailable.
+      // Schedule a single bounded retry if the user is still authenticated.
+      if (ref.read(authProvider).valueOrNull == true) {
+        _retryTimer = Timer(const Duration(seconds: 30), () {
+          if (ref.read(authProvider).valueOrNull == true) {
+            unawaited(register());
+          }
+        });
+      }
     }
-    _registeredToken = token;
   }
 
   Future<void> unregister() async {
     // Must run BEFORE clearing or revoking the authenticated session.
-    final id = await _storage.read(key: _deviceKey);
-    if (id == null) return;
+    _retryTimer?.cancel();
+    _registeredToken = null;
+    _registeredEpoch = null;
+    String? id;
+    try {
+      id = await _storage.read(key: _deviceKey);
+    } catch (_) {}
+    if (id == null || id.isEmpty) return;
     try {
       await ref.read(apiClientProvider).dio.post<Object?>(
         '/api/mobile/device-tokens/unregister',
@@ -90,19 +181,73 @@ class PushService {
     } catch (_) {
       // Sign-out must never be blocked by a notification endpoint.
     }
-    _registeredToken = null;
+  }
+
+  Future<void> _onForegroundMessage(RemoteMessage message) async {
+    if (ref.read(authProvider).valueOrNull != true) return;
+    if (!_localNotificationsReady) return;
+    final messageId = message.messageId;
+    if (messageId != null && messageId.isNotEmpty) {
+      if (_recentMessageIds.contains(messageId)) return;
+      _recentMessageIds.add(messageId);
+      if (_recentMessageIds.length > _maxSeenMessageIds) {
+        _recentMessageIds.removeAt(0);
+      }
+    }
+    final title =
+        message.notification?.title ?? message.data['title']?.toString();
+    final body =
+        message.notification?.body ?? message.data['body']?.toString();
+    if ((title == null || title.isEmpty) && (body == null || body.isEmpty)) {
+      return;
+    }
+    final notificationId = messageId != null && messageId.isNotEmpty
+        ? messageId.hashCode & 0x7fffffff
+        : DateTime.now().millisecondsSinceEpoch & 0x7fffffff;
+    try {
+      await _localNotifications.show(
+        id: notificationId,
+        title: title,
+        body: body,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _androidChannelId,
+            _androidChannelName,
+            channelDescription: _androidChannelDescription,
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+        ),
+        payload: jsonEncode(message.data),
+      );
+    } catch (_) {}
   }
 
   void _open(RemoteMessage message) {
-    final entity = message.data['entityName']?.toString().toLowerCase();
+    _openData(message.data);
+  }
+
+  void _openData(Map<String, dynamic> data) {
+    if (ref.read(authProvider).valueOrNull != true) return;
+    final entity = data['entityName']?.toString().toLowerCase();
+    final entityId = int.tryParse(data['entityId']?.toString() ?? '');
     if (entity == 'conversation') {
-      ref.read(routerProvider).go('/inbox');
+      if (entityId != null && entityId > 0) {
+        ref.read(routerProvider).go('/inbox/conversation/$entityId');
+      } else {
+        ref.read(routerProvider).go('/inbox');
+      }
     } else if (entity == 'communicationcampaign') {
-      ref.read(routerProvider).go('/campaigns');
+      if (entityId != null && entityId > 0) {
+        ref.read(routerProvider).go('/campaigns/$entityId');
+      } else {
+        ref.read(routerProvider).go('/campaigns');
+      }
     }
   }
 
   void dispose() {
+    _retryTimer?.cancel();
     unawaited(_tokenSubscription?.cancel());
     unawaited(_tapSubscription?.cancel());
     unawaited(_foregroundSubscription?.cancel());

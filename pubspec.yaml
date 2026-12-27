@@ -22,6 +22,7 @@ dependencies:
   just_audio: 0.9.46
   video_player: 2.9.5
   flutter_svg: 2.2.3
+  flutter_local_notifications: ^23.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
