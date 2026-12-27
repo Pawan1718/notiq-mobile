@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../auth/auth_controller.dart';
 import '../router/app_router.dart';
 import 'inbox_notification_presentation.dart';
+import 'inbox_notification_avatar.dart';
 
 final pushServiceProvider = Provider<PushService>((ref) {
   final service = PushService(ref);
@@ -48,6 +50,7 @@ class PushService {
   // Foreground-only previews: bounded and cleared on sign-out. No message
   // content is written to persistent storage.
   final Map<String, List<Message>> _recentConversationMessages = {};
+  final Map<String, Uint8List> _senderInitialAvatars = {};
 
   Future<String> _installationId() async {
     final existing = await _storage.read(key: _deviceKey);
@@ -174,6 +177,7 @@ class PushService {
     _registeredEpoch = null;
     _recentMessageIds.clear();
     _recentConversationMessages.clear();
+    _senderInitialAvatars.clear();
     String? id;
     try {
       id = await _storage.read(key: _deviceKey);
@@ -217,9 +221,28 @@ class PushService {
         : InboxNotificationPresentation.stableId(conversationKey);
 
     StyleInformation style = BigTextStyleInformation(body ?? '');
+    Uint8List? avatarBytes;
     if (conversationKey != null) {
       final sender = (title ?? '').split(' · ').first.trim();
-      final person = Person(name: sender.isEmpty ? 'Customer' : sender);
+      final senderLabel = sender.isEmpty ? 'Customer' : sender;
+      avatarBytes = _senderInitialAvatars[senderLabel];
+      if (avatarBytes == null) {
+        try {
+          avatarBytes = await InboxNotificationAvatar.render(senderLabel);
+          if (avatarBytes != null) {
+            if (_senderInitialAvatars.length >= InboxNotificationPresentation.maxTrackedConversations) {
+              _senderInitialAvatars.remove(_senderInitialAvatars.keys.first);
+            }
+            _senderInitialAvatars[senderLabel] = avatarBytes;
+          }
+        } catch (_) {
+          // Avatar rendering is optional and cannot block push delivery.
+        }
+      }
+      final person = Person(
+        name: senderLabel,
+        icon: avatarBytes == null ? null : ByteArrayAndroidIcon(avatarBytes),
+      );
       // LRU bounds keep previews from growing indefinitely during long sessions.
       if (!_recentConversationMessages.containsKey(conversationKey) &&
           _recentConversationMessages.length >= InboxNotificationPresentation.maxTrackedConversations) {
@@ -248,6 +271,7 @@ class PushService {
             importance: Importance.high,
             priority: Priority.high,
             icon: isConversation ? InboxNotificationPresentation.channelIcon(title) : null,
+            largeIcon: avatarBytes == null ? null : ByteArrayAndroidBitmap(avatarBytes),
             category: conversationKey == null
                 ? AndroidNotificationCategory.status
                 : AndroidNotificationCategory.message,
