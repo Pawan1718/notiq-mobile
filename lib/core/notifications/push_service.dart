@@ -50,6 +50,15 @@ class PushService {
   static const _maxConversationMessages = 5;
   static const _maxTrackedConversations = 24;
 
+  static String? _channelNotificationIcon(String? title) {
+    if (title == null) return null;
+    if (title.endsWith(' · WhatsApp')) return 'ic_noti_whatsapp';
+    if (title.endsWith(' · Instagram')) return 'ic_noti_instagram';
+    if (title.endsWith(' · Messenger')) return 'ic_noti_messenger';
+    if (title.endsWith(' · Website Chat')) return 'ic_noti_website';
+    return null;
+  }
+
   static int _stableNotificationId(String key) {
     var hash = 0x811c9dc5;
     for (final unit in key.codeUnits) {
@@ -259,6 +268,7 @@ class PushService {
             channelDescription: _androidChannelDescription,
             importance: Importance.high,
             priority: Priority.high,
+            icon: isConversation ? _channelNotificationIcon(title) : null,
             category: conversationKey == null
                 ? AndroidNotificationCategory.status
                 : AndroidNotificationCategory.message,
