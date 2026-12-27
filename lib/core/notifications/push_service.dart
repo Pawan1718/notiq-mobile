@@ -10,6 +10,8 @@ import '../auth/auth_controller.dart';
 import '../router/app_router.dart';
 import 'inbox_notification_presentation.dart';
 import 'inbox_notification_avatar.dart';
+import '../../features/inbox/inbox_repository.dart';
+import '../../features/inbox/inbox_models.dart';
 
 final pushServiceProvider = Provider<PushService>((ref) {
   final service = PushService(ref);
@@ -30,6 +32,7 @@ class PushService {
   );
 
   static const _deviceKey = 'notiq.fcm.installation.v1';
+  static const _markReadAction = 'notiq.mark_conversation_read';
   static const _androidChannelId = 'notiq_push_channel';
   static const _androidChannelName = 'Notiq Notifications';
   static const _androidChannelDescription =
@@ -51,6 +54,7 @@ class PushService {
   // content is written to persistent storage.
   final Map<String, List<Message>> _recentConversationMessages = {};
   final Map<String, Uint8List> _senderInitialAvatars = {};
+  final Set<int> _pendingReadActions = <int>{};
 
   Future<String> _installationId() async {
     final existing = await _storage.read(key: _deviceKey);
@@ -76,10 +80,17 @@ class PushService {
           if (payload == null || payload.isEmpty) return;
           try {
             final decoded = jsonDecode(payload);
-            if (decoded is Map<String, dynamic>) {
-              _openData(decoded);
-            } else if (decoded is Map) {
-              _openData(Map<String, dynamic>.from(decoded));
+            final data = decoded is Map<String, dynamic>
+                ? decoded : decoded is Map
+                    ? Map<String, dynamic>.from(decoded) : null;
+            if (data == null) return;
+            if (response.actionId == _markReadAction) {
+              // This action brings the UI to the main isolate. Never mutate
+              // a workspace while signed out or in a background isolate.
+              unawaited(_markConversationRead(data));
+            } else if (response.actionId == null ||
+                response.actionId!.isEmpty) {
+              _openData(data);
             }
           } catch (_) {}
         },
@@ -178,6 +189,7 @@ class PushService {
     _recentMessageIds.clear();
     _recentConversationMessages.clear();
     _senderInitialAvatars.clear();
+    _pendingReadActions.clear();
     String? id;
     try {
       id = await _storage.read(key: _deviceKey);
@@ -277,12 +289,63 @@ class PushService {
                 : AndroidNotificationCategory.message,
             groupKey: conversationKey == null ? null : 'notiq-inbox-conversations',
             tag: conversationKey,
+            // Android hides sensitive text on a secure lock screen when the
+            // OS/user privacy policy requires it.
+            visibility: NotificationVisibility.private,
+            actions: conversationKey == null ? null : const [
+              AndroidNotificationAction(
+                _markReadAction, 'Mark as read',
+                showsUserInterface: true,
+                cancelNotification: false,
+              ),
+            ],
             styleInformation: style,
           ),
         ),
         payload: jsonEncode(message.data),
       );
     } catch (_) {}
+  }
+
+  Future<void> _markConversationRead(Map<String, dynamic> data) async {
+    if (ref.read(authProvider).valueOrNull != true) return;
+    if (data['entityName']?.toString().toLowerCase() != 'conversation') return;
+    final id = int.tryParse(data['entityId']?.toString() ?? '');
+    if (id == null || id <= 0 || !_pendingReadActions.add(id)) return;
+    final epoch = ref.read(sessionEpochProvider);
+    try {
+      // Never use a channel supplied by an untrusted notification payload.
+      // Resolve the authorized record and actual channel first.
+      final repo = ref.read(inboxRepositoryProvider);
+      final conversation = await repo.findConversationById(id);
+      if (conversation == null || conversation.id != id ||
+          !InboxChannel.supported.contains(conversation.channel) ||
+          ref.read(sessionEpochProvider) != epoch ||
+          ref.read(authProvider).valueOrNull != true) {
+        return;
+      }
+      await repo.markRead(id, channel: conversation.channel);
+      if (ref.read(sessionEpochProvider) != epoch ||
+          ref.read(authProvider).valueOrNull != true) return;
+      ref.invalidate(inboxUnreadCountsProvider);
+      ref.invalidate(inboxPageProvider(1));
+      // Only dismiss after the server confirms success; otherwise preserve
+      // the notification so the user can retry from the Inbox.
+      final key = InboxNotificationPresentation.conversationKey(data);
+      if (key != null) {
+        try {
+          await _localNotifications.cancel(
+            id: InboxNotificationPresentation.stableId(key),
+            tag: key,
+          );
+        } catch (_) {}
+        _recentConversationMessages.remove(key);
+      }
+    } catch (_) {
+      // A failed/unauthorized request must never be represented as read.
+    } finally {
+      _pendingReadActions.remove(id);
+    }
   }
 
   void _open(RemoteMessage message) {
