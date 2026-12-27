@@ -45,6 +45,22 @@ class ForegroundAlertsController extends AsyncNotifier<bool> {
   }
 }
 
+/// Device-only preference. Background FCM notifications are rendered by
+/// Android using backend payload and require Android lock-screen settings.
+final hideForegroundPreviewsProvider =
+    AsyncNotifierProvider<HideForegroundPreviewsController, bool>(
+  HideForegroundPreviewsController.new,
+);
+class HideForegroundPreviewsController extends AsyncNotifier<bool> {
+  static const key = 'notiq.mobile.hideForegroundPreviews';
+  @override
+  Future<bool> build() async => await _storage.read(key: key) == 'true';
+  Future<void> setEnabled(bool enabled) async {
+    await _storage.write(key: key, value: enabled.toString());
+    state = AsyncData(enabled);
+  }
+}
+
 class WorkspaceAlertPreferences extends ConsumerStatefulWidget {
   const WorkspaceAlertPreferences({super.key});
   @override
@@ -150,6 +166,30 @@ class PreferencesPage extends ConsumerWidget {
                   try { await ref.read(foregroundAlertsProvider.notifier).setEnabled(value); }
                   catch (_) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not save preference'))); }
                 }),
+            ),
+            ref.watch(hideForegroundPreviewsProvider).when(
+              loading: () => const LinearProgressIndicator(),
+              error: (_, __) => TextButton(
+                onPressed: () => ref.invalidate(hideForegroundPreviewsProvider),
+                child: const Text('Retry preview privacy preference'),
+              ),
+              data: (hidden) => SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Hide foreground message previews'),
+                subtitle: const Text('Show a generic alert instead of customer names and messages while Notiq is open. For background or lock-screen previews, use Android notification privacy settings.'),
+                value: hidden,
+                onChanged: (value) async {
+                  try {
+                    await ref.read(hideForegroundPreviewsProvider.notifier).setEnabled(value);
+                  } catch (_) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Could not save preview preference')),
+                      );
+                    }
+                  }
+                },
+              ),
             ),
             const Divider(height: 32),
             ref.watch(chatSoundsProvider).when(

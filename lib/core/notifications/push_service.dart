@@ -1,12 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../auth/auth_controller.dart';
 import '../router/app_router.dart';
+import 'inbox_notification_presentation.dart';
+import 'inbox_notification_avatar.dart';
+import '../../features/inbox/inbox_repository.dart';
+import '../../features/inbox/inbox_models.dart';
 
 final pushServiceProvider = Provider<PushService>((ref) {
   final service = PushService(ref);
@@ -27,6 +32,7 @@ class PushService {
   );
 
   static const _deviceKey = 'notiq.fcm.installation.v1';
+  static const _markReadAction = 'notiq.mark_conversation_read';
   static const _androidChannelId = 'notiq_push_channel';
   static const _androidChannelName = 'Notiq Notifications';
   static const _androidChannelDescription =
@@ -44,6 +50,11 @@ class PushService {
   bool _started = false;
   bool _localNotificationsReady = false;
   final List<String> _recentMessageIds = <String>[];
+  // Foreground-only previews: bounded and cleared on sign-out. No message
+  // content is written to persistent storage.
+  final Map<String, List<Message>> _recentConversationMessages = {};
+  final Map<String, Uint8List> _senderInitialAvatars = {};
+  final Set<int> _pendingReadActions = <int>{};
 
   Future<String> _installationId() async {
     final existing = await _storage.read(key: _deviceKey);
@@ -69,10 +80,17 @@ class PushService {
           if (payload == null || payload.isEmpty) return;
           try {
             final decoded = jsonDecode(payload);
-            if (decoded is Map<String, dynamic>) {
-              _openData(decoded);
-            } else if (decoded is Map) {
-              _openData(Map<String, dynamic>.from(decoded));
+            final data = decoded is Map<String, dynamic>
+                ? decoded : decoded is Map
+                    ? Map<String, dynamic>.from(decoded) : null;
+            if (data == null) return;
+            if (response.actionId == _markReadAction) {
+              // This action brings the UI to the main isolate. Never mutate
+              // a workspace while signed out or in a background isolate.
+              unawaited(_markConversationRead(data));
+            } else if (response.actionId == null ||
+                response.actionId!.isEmpty) {
+              _openData(data);
             }
           } catch (_) {}
         },
@@ -168,6 +186,10 @@ class PushService {
     _retryTimer?.cancel();
     _registeredToken = null;
     _registeredEpoch = null;
+    _recentMessageIds.clear();
+    _recentConversationMessages.clear();
+    _senderInitialAvatars.clear();
+    _pendingReadActions.clear();
     String? id;
     try {
       id = await _storage.read(key: _deviceKey);
@@ -186,6 +208,19 @@ class PushService {
   Future<void> _onForegroundMessage(RemoteMessage message) async {
     if (ref.read(authProvider).valueOrNull != true) return;
     if (!_localNotificationsReady) return;
+    // Respect existing device alert preference. Secure-storage failure must
+    // never accidentally reveal previews when user opted out.
+    bool hiddenPreview = true;
+    try {
+      if (await _storage.read(key: 'notiq.mobile.foregroundAlerts') == 'false') {
+        return;
+      }
+      hiddenPreview =
+          await _storage.read(key: 'notiq.mobile.hideForegroundPreviews') == 'true';
+    } catch (_) {
+      // Fail closed for sensitive content if privacy preference can't load.
+    }
+    if (ref.read(authProvider).valueOrNull != true) return;
     final messageId = message.messageId;
     if (messageId != null && messageId.isNotEmpty) {
       if (_recentMessageIds.contains(messageId)) return;
@@ -201,14 +236,69 @@ class PushService {
     if ((title == null || title.isEmpty) && (body == null || body.isEmpty)) {
       return;
     }
-    final notificationId = messageId != null && messageId.isNotEmpty
-        ? messageId.hashCode & 0x7fffffff
-        : DateTime.now().millisecondsSinceEpoch & 0x7fffffff;
+    final conversationKey =
+        InboxNotificationPresentation.conversationKey(message.data);
+    final isConversation = conversationKey != null;
+    final display = InboxNotificationPresentation.displayText(
+      title: title,
+      body: body,
+      isConversation: isConversation,
+      hiddenPreview: hiddenPreview,
+    );
+    final displayTitle = display.title;
+    final displayBody = display.body;
+    final notificationId = conversationKey == null
+        ? (messageId != null && messageId.isNotEmpty
+            ? messageId.hashCode & 0x7fffffff
+            : DateTime.now().millisecondsSinceEpoch & 0x7fffffff)
+        : InboxNotificationPresentation.stableId(conversationKey);
+
+    StyleInformation style = BigTextStyleInformation(displayBody ?? '');
+    Uint8List? avatarBytes;
+    if (hiddenPreview) {
+      _recentConversationMessages.remove(conversationKey);
+    }
+    if (conversationKey != null && !hiddenPreview) {
+      final sender = (title ?? '').split(' · ').first.trim();
+      final senderLabel = sender.isEmpty ? 'Customer' : sender;
+      avatarBytes = _senderInitialAvatars[senderLabel];
+      if (avatarBytes == null) {
+        try {
+          avatarBytes = await InboxNotificationAvatar.render(senderLabel);
+          if (avatarBytes != null) {
+            if (_senderInitialAvatars.length >= InboxNotificationPresentation.maxTrackedConversations) {
+              _senderInitialAvatars.remove(_senderInitialAvatars.keys.first);
+            }
+            _senderInitialAvatars[senderLabel] = avatarBytes;
+          }
+        } catch (_) {
+          // Avatar rendering is optional and cannot block push delivery.
+        }
+      }
+      final person = Person(
+        name: senderLabel,
+        icon: avatarBytes == null ? null : ByteArrayAndroidIcon(avatarBytes),
+      );
+      // LRU bounds keep previews from growing indefinitely during long sessions.
+      if (!_recentConversationMessages.containsKey(conversationKey) &&
+          _recentConversationMessages.length >= InboxNotificationPresentation.maxTrackedConversations) {
+        _recentConversationMessages.remove(_recentConversationMessages.keys.first);
+      }
+      final messages = _recentConversationMessages.putIfAbsent(conversationKey, () => <Message>[]);
+      messages.add(Message(body ?? 'New message', DateTime.now(), person));
+      if (messages.length > InboxNotificationPresentation.maxConversationMessages) messages.removeAt(0);
+      style = MessagingStyleInformation(
+        const Person(name: 'You'),
+        conversationTitle: title,
+        groupConversation: false,
+        messages: List<Message>.of(messages),
+      );
+    }
     try {
       await _localNotifications.show(
         id: notificationId,
-        title: title,
-        body: body,
+        title: displayTitle,
+        body: displayBody,
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             _androidChannelId,
@@ -216,12 +306,70 @@ class PushService {
             channelDescription: _androidChannelDescription,
             importance: Importance.high,
             priority: Priority.high,
-            styleInformation: BigTextStyleInformation(body ?? ''),
+            icon: isConversation ? InboxNotificationPresentation.channelIcon(title) : null,
+            largeIcon: avatarBytes == null ? null : ByteArrayAndroidBitmap(avatarBytes),
+            category: conversationKey == null
+                ? AndroidNotificationCategory.status
+                : AndroidNotificationCategory.message,
+            groupKey: conversationKey == null ? null : 'notiq-inbox-conversations',
+            tag: conversationKey,
+            // Android hides sensitive text on a secure lock screen when the
+            // OS/user privacy policy requires it.
+            visibility: NotificationVisibility.private,
+            actions: conversationKey == null ? null : const [
+              AndroidNotificationAction(
+                _markReadAction, 'Mark as read',
+                showsUserInterface: true,
+                cancelNotification: false,
+              ),
+            ],
+            styleInformation: style,
           ),
         ),
         payload: jsonEncode(message.data),
       );
     } catch (_) {}
+  }
+
+  Future<void> _markConversationRead(Map<String, dynamic> data) async {
+    if (ref.read(authProvider).valueOrNull != true) return;
+    if (data['entityName']?.toString().toLowerCase() != 'conversation') return;
+    final id = int.tryParse(data['entityId']?.toString() ?? '');
+    if (id == null || id <= 0 || !_pendingReadActions.add(id)) return;
+    final epoch = ref.read(sessionEpochProvider);
+    try {
+      // Never use a channel supplied by an untrusted notification payload.
+      // Resolve the authorized record and actual channel first.
+      final repo = ref.read(inboxRepositoryProvider);
+      final conversation = await repo.findConversationById(id);
+      if (conversation == null || conversation.id != id ||
+          !InboxChannel.supported.contains(conversation.channel) ||
+          ref.read(sessionEpochProvider) != epoch ||
+          ref.read(authProvider).valueOrNull != true) {
+        return;
+      }
+      await repo.markRead(id, channel: conversation.channel);
+      if (ref.read(sessionEpochProvider) != epoch ||
+          ref.read(authProvider).valueOrNull != true) return;
+      ref.invalidate(inboxUnreadCountsProvider);
+      ref.invalidate(inboxPageProvider(1));
+      // Only dismiss after the server confirms success; otherwise preserve
+      // the notification so the user can retry from the Inbox.
+      final key = InboxNotificationPresentation.conversationKey(data);
+      if (key != null) {
+        try {
+          await _localNotifications.cancel(
+            id: InboxNotificationPresentation.stableId(key),
+            tag: key,
+          );
+        } catch (_) {}
+        _recentConversationMessages.remove(key);
+      }
+    } catch (_) {
+      // A failed/unauthorized request must never be represented as read.
+    } finally {
+      _pendingReadActions.remove(id);
+    }
   }
 
   void _open(RemoteMessage message) {

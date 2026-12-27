@@ -26,5 +26,30 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Unit/widget tests
         run: flutter test
+      # Compile-only fixture; NOT a usable Firebase project or release artifact.
+      # Actual device builds must supply the real, untracked google-services.json.
+      - name: Create CI-only Firebase Android config
+        run: |
+          if [ ! -f android/app/google-services.json ]; then
+            cat > android/app/google-services.json <<'JSON'
+          {
+            "project_info": {
+              "project_number": "123456789012",
+              "project_id": "notiq-ci-smoke-placeholder",
+              "storage_bucket": "notiq-ci-smoke-placeholder.appspot.com"
+            },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:123456789012:android:0000000000000000000000",
+                "android_client_info": {
+                  "package_name": "com.notiq.notiq_mobile"
+                }
+              },
+              "api_key": [{"current_key": "CI_PLACEHOLDER_NOT_A_REAL_FIREBASE_KEY"}]
+            }],
+            "configuration_version": "1"
+          }
+          JSON
+          fi
       - name: Android debug APK compile smoke test
         run: flutter build apk --debug
