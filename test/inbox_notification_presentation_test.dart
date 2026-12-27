@@ -1,7 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notiq_mobile/core/notifications/inbox_notification_presentation.dart';
+import 'package:notiq_mobile/core/notifications/inbox_notification_avatar.dart';
 
 void main() {
+  test('sender initials avoid fetching profile photos', () {
+    expect(InboxNotificationAvatar.initials('Pawan Mohokar'), 'PM');
+    expect(InboxNotificationAvatar.initials(' Rahul  Sharma '), 'RS');
+    expect(InboxNotificationAvatar.initials(''), '?');
+  });
+
+  testWidgets('avatar can be rendered in memory', (tester) async {
+    final bytes = await InboxNotificationAvatar.render('Pawan Mohokar');
+    expect(bytes, isNotNull);
+    expect(bytes!.length, greaterThan(100));
+  });
+
   group('Inbox notification identity', () {
     test('same conversation produces stable ID and tag', () {
       const data = {
