@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../auth/auth_controller.dart';
 import '../router/app_router.dart';
+import 'inbox_notification_presentation.dart';
 
 final pushServiceProvider = Provider<PushService>((ref) {
   final service = PushService(ref);
@@ -47,25 +48,6 @@ class PushService {
   // Foreground-only previews: bounded and cleared on sign-out. No message
   // content is written to persistent storage.
   final Map<String, List<Message>> _recentConversationMessages = {};
-  static const _maxConversationMessages = 5;
-  static const _maxTrackedConversations = 24;
-
-  static String? _channelNotificationIcon(String? title) {
-    if (title == null) return null;
-    if (title.endsWith(' · WhatsApp')) return 'ic_noti_whatsapp';
-    if (title.endsWith(' · Instagram')) return 'ic_noti_instagram';
-    if (title.endsWith(' · Messenger')) return 'ic_noti_messenger';
-    if (title.endsWith(' · Website Chat')) return 'ic_noti_website';
-    return null;
-  }
-
-  static int _stableNotificationId(String key) {
-    var hash = 0x811c9dc5;
-    for (final unit in key.codeUnits) {
-      hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
-    }
-    return hash;
-  }
 
   Future<String> _installationId() async {
     final existing = await _storage.read(key: _deviceKey);
@@ -225,17 +207,14 @@ class PushService {
     if ((title == null || title.isEmpty) && (body == null || body.isEmpty)) {
       return;
     }
-    final entity = message.data['entityName']?.toString().toLowerCase();
-    final conversationId = int.tryParse(message.data['entityId']?.toString() ?? '');
-    final isConversation = entity == 'conversation' && conversationId != null && conversationId > 0;
-    final conversationKey = isConversation
-        ? (message.data['notificationTag']?.toString() ?? 'notiq-conversation-$conversationId')
-        : null;
+    final conversationKey =
+        InboxNotificationPresentation.conversationKey(message.data);
+    final isConversation = conversationKey != null;
     final notificationId = conversationKey == null
         ? (messageId != null && messageId.isNotEmpty
             ? messageId.hashCode & 0x7fffffff
             : DateTime.now().millisecondsSinceEpoch & 0x7fffffff)
-        : _stableNotificationId(conversationKey);
+        : InboxNotificationPresentation.stableId(conversationKey);
 
     StyleInformation style = BigTextStyleInformation(body ?? '');
     if (conversationKey != null) {
@@ -243,12 +222,12 @@ class PushService {
       final person = Person(name: sender.isEmpty ? 'Customer' : sender);
       // LRU bounds keep previews from growing indefinitely during long sessions.
       if (!_recentConversationMessages.containsKey(conversationKey) &&
-          _recentConversationMessages.length >= _maxTrackedConversations) {
+          _recentConversationMessages.length >= InboxNotificationPresentation.maxTrackedConversations) {
         _recentConversationMessages.remove(_recentConversationMessages.keys.first);
       }
       final messages = _recentConversationMessages.putIfAbsent(conversationKey, () => <Message>[]);
       messages.add(Message(body ?? 'New message', DateTime.now(), person));
-      if (messages.length > _maxConversationMessages) messages.removeAt(0);
+      if (messages.length > InboxNotificationPresentation.maxConversationMessages) messages.removeAt(0);
       style = MessagingStyleInformation(
         const Person(name: 'You'),
         conversationTitle: title,
@@ -268,7 +247,7 @@ class PushService {
             channelDescription: _androidChannelDescription,
             importance: Importance.high,
             priority: Priority.high,
-            icon: isConversation ? _channelNotificationIcon(title) : null,
+            icon: isConversation ? InboxNotificationPresentation.channelIcon(title) : null,
             category: conversationKey == null
                 ? AndroidNotificationCategory.status
                 : AndroidNotificationCategory.message,
